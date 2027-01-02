@@ -90,7 +90,7 @@ struct SessionsSettings: View {
         ) {
             SwitchLine(
                 title: "Start AI Sessions in Focus",
-                sub: "Only the conversation, the list hidden. ⇧⌘F or ⌃⌘S shows it.",
+                sub: "The list hidden when it has the screen to itself. ⇧⌘F or ⌃⌘S shows it.",
                 isOn: $startInFocus)
         }
     }

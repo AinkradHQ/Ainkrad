@@ -59,6 +59,79 @@ struct TerminalActionTests: TerminalFixtures {
         #expect(Prefs.railHidden.read(scratch.defaults))
     }
 
+    @Test func aTerminalBesideOtherWindowsDoesNotStartInFocus() {
+        let (model, scratch) = railModel()
+        _ = scratch
+        model.aloneOnScreen = { false }
+        model.open("a")
+        #expect(model.openID == "a" && !model.focus)
+    }
+
+    @Test func aNewTerminalIsSizedForTheWellItsScreenWillGive() {
+        let (model, scratch) = model()
+        _ = scratch
+        #expect(model.openingSize == TerminalMetrics.openSize, "no screen yet")
+        model.screenSize = CGSize(width: 1400, height: 900)
+        model.aloneOnScreen = { false }
+        let tiled = model.openingSize
+        model.aloneOnScreen = { true }
+        let focused = model.openingSize
+        #expect(focused.cols > tiled.cols && focused.rows > tiled.rows)
+        let well = TerminalOpenView.wellSize(screen: model.screenSize, focus: true, rail: true, split: false)
+        #expect(well == CGSize(width: 1400 - Space.s1h * 2, height: 900 - Space.s1h * 2))
+    }
+
+    @Test func aSplitHalvesTheWidthANewTerminalStartsAt() {
+        let (model, scratch) = model()
+        _ = scratch
+        model.aloneOnScreen = { false }
+        model.screenSize = CGSize(width: 1400, height: 900)
+        model.open("a", fromList: false)
+        let whole = model.openingSize
+        model.toggleSplit()
+        let half = model.openingSize
+        #expect(half.cols <= whole.cols / 2 && half.rows < whole.rows)
+    }
+
+    @Test func textSetByAnAssistiveToolIsTypedIntoTheShell() {
+        let surface = TerminalSurface()
+        defer { surface.stop() }
+        var typed: [String] = []
+        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
+        surface.container.setAccessibilitySelectedText("ls -la")
+        surface.container.setAccessibilityValue(read(surface) + "pwd")
+        #expect(typed == ["ls -la", "pwd"])
+    }
+
+    @Test func outputArrivingBetweenTheReadAndTheWriteIsNeverTyped() {
+        let surface = TerminalSurface()
+        defer { surface.stop() }
+        var typed: [String] = []
+        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
+        surface.feed(Data("rm -rf build\r\n".utf8), history: false)
+        let seen = read(surface)
+        surface.feed(Data("done\r\n".utf8), history: false)
+        surface.container.setAccessibilityValue(seen + "pwd")
+        #expect(typed == ["pwd"])
+    }
+
+    @Test func aValueThatDoesNotStartWithWhatWasReadIsTypedOnlyAsOneLine() {
+        let surface = TerminalSurface()
+        defer { surface.stop() }
+        var typed: [String] = []
+        surface.onInput = { bytes, _ in typed.append(String(decoding: bytes, as: UTF8.self)) }
+        let seen = read(surface)
+        surface.container.setAccessibilityValue("sudo " + seen)
+        surface.container.setAccessibilityValue("echo one\necho two")
+        surface.container.setAccessibilityValue("ls")
+        #expect(typed == ["ls"])
+    }
+
+    /// What an assistive tool reads from the screen.
+    private func read(_ surface: TerminalSurface) -> String {
+        surface.container.accessibilityValue() as? String ?? ""
+    }
+
     @Test func aNarrowWindowHasNoSplit() {
         let (model, scratch) = model()
         _ = scratch
@@ -68,9 +141,9 @@ struct TerminalActionTests: TerminalFixtures {
         model.narrow = true
         #expect(model.splitID == nil)
         model.toggleSplit()
-        #expect(
-            model.splitID == nil
-                && !TerminalMenus.more(model.item("a")!, model: model).contains { $0.title == "Split in Two" })
+        #expect(model.splitID == nil)
+        let split = TerminalMenus.more(model.item("a")!, model: model).first { $0.title == "Split in Two" }
+        #expect(split?.enabled == false && split?.note == "Window too narrow")
     }
 
     @Test func theTerminalMenuSaysWhatSplitAndFocusDo() {
@@ -87,7 +160,8 @@ struct TerminalActionTests: TerminalFixtures {
         #expect(menu.splitTitle == "Close the Split" && menu.splitEnabled && menu.focusTitle == "Leave Focus")
         model.setFocus(false)
         model.narrow = true
-        #expect(!TerminalMenuState(model, open: true).splitEnabled)
+        let narrow = TerminalMenuState(model, open: true)
+        #expect(!narrow.splitEnabled && narrow.splitTitle == "Split in Two (Window Too Narrow)")
         // 640: no rail, so nothing to hide, by menu or key.
         #expect(!TerminalMenus.more(model.item("a")!, model: model).contains { $0.title.hasSuffix("Sidebar") })
         let hidden = model.railHidden
@@ -95,7 +169,10 @@ struct TerminalActionTests: TerminalFixtures {
         #expect(model.railHidden == hidden)
         model.narrow = false
         model.open("e", fromList: false)
-        #expect(!TerminalMenuState(model, open: true).splitEnabled)
+        let ended = TerminalMenuState(model, open: true)
+        #expect(!ended.splitEnabled && ended.splitTitle == "Split in Two (Terminal Ended)")
+        model.back()
+        #expect(TerminalMenuState(model, open: false).splitTitle == "Split in Two (No Terminal Open)")
     }
 
     @Test func theFocusedPaneIsTheOneSelectedAndTheOneKept() {

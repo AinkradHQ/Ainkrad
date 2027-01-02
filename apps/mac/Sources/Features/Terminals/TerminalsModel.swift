@@ -59,6 +59,11 @@ final class TerminalsModel {
     @ObservationIgnored var notifyBell: (TerminalBell) -> Void = { _ in }
     /// Whether the Terminals app is in front and Ainkrad is active; set by the app.
     @ObservationIgnored var inFront: () -> Bool = { false }
+    /// Whether its window has its screen to itself (`Strip.isAlone`); set by the app.
+    @ObservationIgnored var aloneOnScreen: () -> Bool = { true }
+    /// The Terminals screen's size and style while it has shown: what a new terminal's size is worked out from.
+    @ObservationIgnored var screenSize = CGSize.zero
+    @ObservationIgnored var style = TerminalStyle()
     /// Opens a machine in Machines; set by the app.
     @ObservationIgnored var showMachine: (String) -> Void = { _ in }
     /// Brings the Terminals app forward; set by the app.
@@ -297,7 +302,7 @@ final class TerminalsModel {
     func open(_ id: String, fromList: Bool = true) {
         if fromList {
             if Prefs.hideRailOnOpen.read(defaults) { railHidden = true }
-            if Prefs.startInFocus.read(defaults), !focus { setFocus(true) }
+            if opensInFocus, !focus { setFocus(true) }
         }
         bells[id] = nil
         if splitID == id { splitID = nil }
@@ -305,6 +310,21 @@ final class TerminalsModel {
         paneID = id
         selection = id
         renaming = nil
+    }
+
+    /// The terminal opened next shows in Focus: it is on already, or Settings ask and the window is alone.
+    private var opensInFocus: Bool { focus || Prefs.startInFocus.read(defaults) && aloneOnScreen() }
+
+    /// The grid the next terminal's well will fit, so its shell draws its first prompt at that width. Before the
+    /// screen has shown, the usual size; the screen's own size follows once it does.
+    var openingSize: (cols: Int, rows: Int) {
+        guard screenSize.width > 0 else { return TerminalMetrics.openSize }
+        let well = TerminalOpenView.wellSize(
+            screen: screenSize, focus: opensInFocus,
+            rail: !(railHidden || Prefs.hideRailOnOpen.read(defaults)), split: splitID != nil)
+        let grid = TerminalSurface.grid(well: well, style: style)
+        let real = grid.cols >= TerminalLink.leastCols && grid.rows >= TerminalLink.leastRows
+        return real ? grid : TerminalMetrics.openSize
     }
 
     /// ⌘1…⌘9 and the rail: shows that terminal; in a split, in the pane that has focus.

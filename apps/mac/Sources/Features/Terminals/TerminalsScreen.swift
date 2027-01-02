@@ -24,6 +24,7 @@ struct TerminalsScreen: View {
     @FocusState private var findFocused: Bool
     /// The screen holds keyboard focus when it shows, so ↑ ↓ ↩ reach the list at once.
     @FocusState private var focusedHere: Bool
+    @TerminalStyleSetting private var style
 
     var body: some View {
         @Bindable var model = model
@@ -41,6 +42,8 @@ struct TerminalsScreen: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .overlay { if model.focus, model.openID != nil { TerminalFocusLayer() } }
             .onChange(of: width == .narrow, initial: true) { _, narrow in model.narrow = narrow }
+            .onChange(of: proxy.size, initial: true) { _, size in model.screenSize = size }
+            .onChange(of: style, initial: true) { _, style in model.style = style }
         }
         .coreAnimation(Motion.out(Motion.ui), value: model.openID == nil)
         .focusable()

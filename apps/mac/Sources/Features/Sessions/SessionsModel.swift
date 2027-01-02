@@ -435,6 +435,8 @@ final class SessionsModel {
 
     /// Shows a toast (with Undo) in the shell; set by the app.
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Whether its window has its screen to itself (`Strip.isAlone`); set by the app.
+    @ObservationIgnored var aloneOnScreen: () -> Bool = { true }
     /// Opens a machine's page in Machines (the start page's "No agent is ready on …").
     @ObservationIgnored var openMachine: (String) -> Void = { _ in }
     /// The session whose name is being edited in the header.

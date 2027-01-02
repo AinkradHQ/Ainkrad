@@ -105,6 +105,8 @@ struct AinkradMacApp: App {
         let terminals = TerminalsModel(stores: account.stores) { [account] in account.connection }
         terminals.showToast = { [shell] toast in shell.toast = toast }
         terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(AppWindow(.terminals)) }
+        terminals.aloneOnScreen = { [shell] in shell.strip.isAlone(AppWindow(.terminals)) }
+        sessions.aloneOnScreen = { [shell] in shell.strip.isAlone(AppWindow(.sessions)) }
         terminals.showApp = { [shell] in shell.open(AppWindow(.terminals)) }
         terminals.showMachine = { [shell, machines] id in
             machines.open = id
@@ -118,6 +120,7 @@ struct AinkradMacApp: App {
                 let model = TerminalsModel(stores: account.stores) { [account] in account.connection }
                 model.showToast = { [shell] toast in shell.toast = toast }
                 model.inFront = { [shell] in NSApp.isActive && shell.takesKeys(window) }
+                model.aloneOnScreen = { [shell] in shell.strip.isAlone(window) }
                 model.showApp = { [shell] in shell.open(window) }
                 model.showMachine = { [shell, machines] id in
                     machines.open = id
@@ -126,10 +129,11 @@ struct AinkradMacApp: App {
                 model.notifyBell = { [alerts] item in alerts.terminalBell(item) }
                 return model
             },
-            makeSessions: { [shell, account] _ in
+            makeSessions: { [shell, account] window in
                 let model = SessionsModel(stores: account.stores, remembers: false) { [account] in account.connection }
                 model.showToast = { [shell] toast in shell.toast = toast }
                 model.openMachine = { [shell] id in shell.openMachine?(id) }
+                model.aloneOnScreen = { [shell] in shell.strip.isAlone(window) }
                 // A New AI Session asked for before the window opened isn't its to answer.
                 model.answerNewSession(shell.newSessionRequest, starts: false)
                 return model

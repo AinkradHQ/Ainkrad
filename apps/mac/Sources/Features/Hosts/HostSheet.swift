@@ -5,11 +5,14 @@ import SwiftUI
 /// the old app", Leyline's connection editor): a live picture of the host at the top (this Mac → the host, filling in as
 /// you type), then Name, Host and Port, User, and how it signs in (a key or a password). Pasting `user@host:port` or a
 /// whole `ssh …` line into Host splits it. Edit adds the folded Advanced (group, projects, jump host, forwards, options);
-/// Add takes the group and project from the shelf's filter. Return adds (or saves), ⌘Return adds and connects, Esc
+/// Add takes the group from the shelf's filter and offers the projects, the filter's one already on. Return adds (or saves), ⌘Return adds and connects, Esc
 /// cancels. Each problem is said under its own field.
 struct HostSheet: View {
     @Environment(HostsModel.self) private var model
     @State private var newGroup = false
+    /// What the Host field shows. Its own state: a field being typed in keeps its text when only the binding's getter
+    /// changes, so the draft's split (a pasted ssh command) is written back here (2027-01-01 walk).
+    @State private var hostText = ""
     /// Generate… or Import Key is waiting on Core.
     @State private var making = false
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -43,7 +46,7 @@ struct HostSheet: View {
                             draft: Binding(
                                 get: { importingKey ?? KeyImportDraft() }, set: { changed in importingKey = changed })
                         )
-                        .frame(width: HostsLayout.sheetContent)
+                        .frame(maxWidth: HostsLayout.sheetContent)
                         .transition(.coreStepChange(reduce))
                     } else {
                         hostPage(draft).transition(.coreStepChange(reduce))
@@ -62,13 +65,21 @@ struct HostSheet: View {
                 picture(draft)
                 fields(draft)
                 signIn(draft)
-                if draft.editing != nil { advanced(draft) }
+                if draft.editing != nil {
+                    advanced(draft)
+                } else if !model.stores.projects.records.isEmpty {
+                    // The shelf's filter picks one to start with; Edit has this under Advanced.
+                    VStack(alignment: .leading, spacing: Space.s2) {
+                        CoreFieldLabel("Projects")
+                        projects(draft)
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         // A scroll view takes its content's ideal width, which ran fields past the sheet's right edge: it gets
-        // the sheet's own content width.
-        .frame(width: HostsLayout.sheetContent)
+        // the sheet's own content width, or less in a narrow window.
+        .frame(maxWidth: HostsLayout.sheetContent)
         .frame(maxHeight: HostsLayout.sheetScroll)
         .fixedSize(horizontal: false, vertical: true)
         .scrollIndicators(.automatic)
@@ -154,9 +165,6 @@ struct HostSheet: View {
     private func fields(_ draft: HostDraft) -> some View {
         let problem = draft.addressProblem
         let shown = !draft.fields.hostname.isEmpty
-        let host = Binding(
-            get: { model.draft?.hostText ?? "" },
-            set: { text in model.editDraft { $0.host(text, hosts: model.hosts) } })
         let port = Binding(
             get: { model.draft.map { $0.fields.port == 0 ? "" : String($0.fields.port) } ?? "" },
             set: { text in model.editDraft { $0.port(text) } })
@@ -169,8 +177,15 @@ struct HostSheet: View {
                 "Name", placeholder: problem == nil ? draft.ready.hostname : "Same as the host", text: name)
             HStack(alignment: .top, spacing: Space.s2) {
                 CoreTextField(
-                    "Host", placeholder: "example.com", text: host,
-                    error: shown && (problem == .host || problem == .shape) ? problem?.words : nil, mono: true)
+                    "Host", placeholder: "example.com", text: $hostText,
+                    error: shown && (problem == .host || problem == .shape) ? problem?.words : nil, mono: true
+                )
+                .onChange(of: hostText) { _, text in
+                    guard text != model.draft?.hostText else { return }
+                    model.editDraft { $0.host(text, hosts: model.hosts) }
+                    hostText = model.draft?.hostText ?? ""
+                }
+                .onChange(of: model.draft?.hostText, initial: true) { _, text in hostText = text ?? "" }
                 CoreTextField(
                     "Port", placeholder: "22", text: port, error: problem == .port ? "1 to 65535" : nil, mono: true
                 )

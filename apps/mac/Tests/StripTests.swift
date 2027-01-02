@@ -31,6 +31,14 @@ struct StripTests {
         #expect(defaults.object(forKey: "shell.strip") == nil && defaults.object(forKey: "shell.stripFocus") == nil)
     }
 
+    /// Focus starts by itself only when this holds.
+    @Test func aWindowIsAloneOnlyWithNothingBesideIt() {
+        #expect(Strip().isAlone(.terminals))
+        #expect(strip(.terminals).isAlone(.terminals))
+        #expect(!strip(.sessions, .terminals).isAlone(.terminals))
+        #expect(!strip(.sessions).isAlone(.terminals), "it would open beside")
+    }
+
     @Test func theFirstWindowFillsANewScreen() {
         let strip = strip(.sessions)
         #expect(strip.places.map(\.page) == [1] && widths(strip) == [1] && strip.tabs == [.sessions])

@@ -12,9 +12,6 @@ struct HostShelfView: View {
 
     /// The whole width, shelf and quick view together: it doesn't change when the quick view opens.
     @State private var fullWidth: CGFloat = 0
-    /// The filter strip's own width, and the room it has: wider, it fades at its cut edge.
-    @State private var stripWidth: CGFloat = 0
-    @State private var stripRoom: CGFloat = 0
 
     var body: some View {
         // One motion for opening and closing: the panel slides and fades in on transform and opacity, and the shelf
@@ -89,34 +86,18 @@ struct HostShelfView: View {
 
     /// All · each project · Not in a project, on a glass strip; the last one picked is kept.
     private var filters: some View {
-        // Wider than the window (640, many projects): the strip scrolls sideways.
-        ScrollView(.horizontal) {
-            HStack(spacing: Space.half) {
-                ForEach(model.filters, id: \.filter) { item in
-                    AppFilterTile(
-                        title: item.title, count: HostShelf.count(model.hosts, item.filter),
-                        on: model.filter == item.filter,
-                        key: ""
-                    ) { model.pick(item.filter) }
-                }
-            }
-            .padding(Space.s1)
-            .coreIsland(radius: Radius.cardMac)
-            .onGeometryChange(for: CGFloat.self) {
-                $0.size.width
-            } action: {
-                stripWidth = $0
+        // Wider than the window (a third of the screen, many projects), the strip wraps: no tab is cut.
+        CoreFlow(spacing: Space.half, lineSpacing: Space.half) {
+            ForEach(model.filters, id: \.filter) { item in
+                AppFilterTile(
+                    title: item.title, count: HostShelf.count(model.hosts, item.filter),
+                    on: model.filter == item.filter,
+                    key: ""
+                ) { model.pick(item.filter) }
             }
         }
-        .scrollIndicators(.never)
-        .scrollClipDisabled()
-        .onGeometryChange(for: CGFloat.self) {
-            $0.size.width
-        } action: {
-            stripRoom = $0
-        }
-        // Cut at the window's edge, the strip fades there, a cue that it scrolls.
-        .coreTrailingFade(stripWidth > stripRoom + 1)
+        .padding(Space.s1)
+        .coreIsland(radius: Radius.cardMac)
     }
 
     // MARK: Content

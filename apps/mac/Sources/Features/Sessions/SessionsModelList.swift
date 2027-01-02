@@ -155,7 +155,7 @@ extension SessionsModel {
     /// the conversation, the list hidden until ⇧⌘F or ⌃⌘S (a narrow window's list already slides away).
     func show(_ id: String) {
         selection = id
-        guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden else { return }
+        guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden, aloneOnScreen() else { return }
         withAnimation(Motion.out(Motion.move)) { sidebarHidden = true }
     }
 

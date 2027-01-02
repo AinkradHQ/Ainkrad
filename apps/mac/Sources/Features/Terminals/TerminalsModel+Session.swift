@@ -22,7 +22,7 @@ extension TerminalsModel {
         defer { makingPanel.remove(session.id) }
         let made = await create(
             on: session.runnerId, folder: .init(kind: .session, id: session.id, repo: session.repoNames.first),
-            title: session.title, opens: false, size: TerminalMetrics.panelSize,
+            opens: false, size: TerminalMetrics.panelSize,
             failure: "Unable to open the AI Session’s terminal."
         ).value
         if made == nil { askedPanel.remove(session.id) }
@@ -31,7 +31,8 @@ extension TerminalsModel {
     /// Restart from the panel: a new terminal in the same folder; the panel picks it up, Terminals doesn't open it.
     func restartInPanel(_ id: String) {
         guard let t = stores.terminals[id] else { return }
-        create(on: t.runnerId, folder: t.folder, title: t.title, opens: false) { [weak self] _ in
+        create(on: t.runnerId, folder: t.folder, title: t.title, opens: false, size: TerminalMetrics.panelSize) {
+            [weak self] _ in
             self?.drop(id, from: .panel)
             self?.remove(id, undo: false)
         }

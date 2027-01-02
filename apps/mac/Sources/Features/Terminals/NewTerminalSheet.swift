@@ -34,8 +34,7 @@ struct NewTerminalSheet: View {
             CoreSheet(
                 "New Terminal", symbol: Route.terminals.symbol,
                 subtitle: draft.step == .machine
-                    // Why this Mac isn't listed (2026-12-26, his pick: no local shell for now).
-                    ? "Terminals run on your machines. To use this Mac, add it as a machine."
+                    ? "Terminals run on your machines."
                     : "Which folder on \(machine?.name ?? "the machine")?",
                 width: CoreModalWidth.wide
             ) {
@@ -87,21 +86,11 @@ struct NewTerminalSheet: View {
         let picks = choices(draft)
         return VStack(alignment: .leading, spacing: Space.s2) {
             Text("Folder").coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
-            CoreSegmented(
-                "Folder",
-                segments: [
-                    CoreSegment(NewTerminalDraft.Kind.home, "Home folder", symbol: "house"),
-                    CoreSegment(.project, "A project", symbol: Route.projects.symbol),
-                    CoreSegment(.session, "An AI Session’s folder", symbol: Route.sessions.symbol),
-                ],
-                selection: Binding(
-                    get: { draft.kind },
-                    set: { kind in
-                        edit {
-                            $0.kind = kind
-                            $0.pick = nil
-                        }
-                    }))
+            // At a third of the screen the three don't fit with their glyphs.
+            ViewThatFits(in: .horizontal) {
+                kinds(draft, glyphs: true)
+                kinds(draft, glyphs: false)
+            }
             switch draft.kind {
             case .home:
                 Text("Opens **$SHELL -l** in the home folder.").coreFont(size: MacTextSize.detail)
@@ -131,6 +120,24 @@ struct NewTerminalSheet: View {
                 }
             }
         }
+    }
+
+    private func kinds(_ draft: NewTerminalDraft, glyphs: Bool) -> some View {
+        CoreSegmented(
+            "Folder",
+            segments: [
+                CoreSegment(NewTerminalDraft.Kind.home, "Home folder", symbol: glyphs ? "house" : nil),
+                CoreSegment(.project, "A project", symbol: glyphs ? Route.projects.symbol : nil),
+                CoreSegment(.session, "An AI Session’s folder", symbol: glyphs ? Route.sessions.symbol : nil),
+            ],
+            selection: Binding(
+                get: { draft.kind },
+                set: { kind in
+                    edit {
+                        $0.kind = kind
+                        $0.pick = nil
+                    }
+                }))
     }
 
     /// The folders of a kind: every project's repos, whatever the machine; the AI Sessions on the draft's machine.
@@ -213,7 +220,7 @@ struct NewTerminalSheet: View {
         case .home: model.create(on: draft.machine, folder: .init(kind: .home))
         case .project, .session:
             guard let pick else { return }
-            model.create(on: draft.machine, folder: pick.folder, title: draft.kind == .session ? pick.title : nil)
+            model.create(on: draft.machine, folder: pick.folder)
         }
     }
 }
@@ -231,6 +238,10 @@ struct EndTerminalSheet: View {
             VStack(alignment: .leading, spacing: Space.s4) {
                 Text("This stops what runs in it and closes the shell on \(machine). Its output goes with it.")
                     .fixedSize(horizontal: false, vertical: true)
+                if let path = item.path {
+                    Text(path).coreFont(size: MacTextSize.detail, design: .monospaced)
+                        .foregroundStyle(GlassInk.tertiary).lineLimit(1).truncationMode(.middle).help(path)
+                }
                 CoreCheckbox(
                     "Don’t ask again", detail: "You can turn it back on in Settings → Terminals.", isOn: $dontAsk)
             }

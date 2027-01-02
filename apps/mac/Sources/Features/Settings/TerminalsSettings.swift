@@ -86,7 +86,8 @@ struct TerminalsSettings: View {
             ) {
                 VStack(spacing: 0) {
                     SwitchLine(
-                        title: "Start terminals in Focus", sub: "Only the terminal, edge to edge. ⇧⌘F or Esc leaves.",
+                        title: "Start terminals in Focus",
+                        sub: "Only the terminal, when it has the screen to itself. ⇧⌘F or Esc leaves.",
                         isOn: $startInFocus)
                     SwitchLine(
                         title: "Hide the rail when a terminal opens", sub: "The list of terminals stays one ⌃⌘S away",

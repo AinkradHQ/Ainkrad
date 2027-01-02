@@ -92,6 +92,15 @@ struct Strip: Equatable, Sendable {
         return columns.indices.filter { places[$0].page == page }
     }
 
+    /// Whether `app`'s window has its screen to itself once it shows (opened if it isn't yet). Focus starts by itself
+    /// only then: beside other windows it would hide the header and the way back (2027-01-01 walk).
+    func isAlone(_ app: AppWindow) -> Bool {
+        if zoomed == app { return true }
+        var shown = self
+        shown.open(app)
+        return shown.tabs == [app]
+    }
+
     // MARK: Opening and closing
 
     /// Shows `app`: the desktop for `.home`; an open window gets the focus; anything else opens on the screen in view

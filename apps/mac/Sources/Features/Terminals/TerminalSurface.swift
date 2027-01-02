@@ -134,6 +134,23 @@ final class TerminalSurface: NSObject, TerminalEngine, TerminalViewDelegate {
 
     func layoutNow() { container.layoutSubtreeIfNeeded() }
 
+    /// The columns and rows a well of this size fits in this style, as a screen of its own would lay it out.
+    static func grid(well: CGSize, style: TerminalStyle) -> (cols: Int, rows: Int) {
+        let probe = TerminalSurface()
+        defer { probe.stop() }
+        probe.apply(style)
+        // SwiftTerm puts a new frame's grid off by a moment, and `size` is read at once.
+        probe.term.applyResizeImmediately = true
+        probe.container.frame = CGRect(origin: .zero, size: well)
+        probe.layoutNow()
+        return probe.size
+    }
+
+    /// Text set by dictation or another assistive tool is typed, as keys are (2027-01-01 walk: it was dropped).
+    func type(_ text: String) {
+        term.insertText(text, replacementRange: NSRange(location: 0, length: 0))
+    }
+
     func focus() { container.window?.makeFirstResponder(term) }
 
     var fullScreenProgram: Bool { term.getTerminal().isCurrentBufferAlternate }
@@ -210,6 +227,8 @@ final class SurfaceContainer: NSView {
     /// The thumb's least share of the height.
     private static let thumbLeast = 0.05
     private var fade: DispatchWorkItem?
+    /// The text an assistive tool was last given: what it writes back is typed without it.
+    private var lastRead = ""
     /// The mockup's well: 12 pt above and below, 16 at the sides.
     private let inset = NSEdgeInsets(top: Space.s3, left: Space.s4, bottom: Space.s3, right: Space.s4)
 
@@ -314,7 +333,32 @@ final class SurfaceContainer: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
     override func accessibilityLabel() -> String? { "Terminal screen" }
     override func accessibilityValue() -> Any? {
-        let text: String? = MainActor.assumeIsolated { surface?.visibleText() }
+        let text: String? = MainActor.assumeIsolated {
+            lastRead = surface?.visibleText() ?? ""
+            return surface == nil ? nil : lastRead
+        }
         return text
+    }
+
+    override func setAccessibilitySelectedText(_ accessibilitySelectedText: String?) {
+        guard let text = accessibilitySelectedText, !text.isEmpty else { return }
+        MainActor.assumeIsolated { surface?.type(text) }
+    }
+
+    /// A tool that sets the whole value sends what it read with its words at the end: only the words are typed. Any
+    /// other value holds screen text if it spans lines, and would run it: only a single line is typed.
+    override func setAccessibilityValue(_ accessibilityValue: Any?) {
+        guard let value = accessibilityValue as? String else { return }
+        MainActor.assumeIsolated {
+            let text: String
+            if !lastRead.isEmpty, value.hasPrefix(lastRead) {
+                text = String(value.dropFirst(lastRead.count))
+            } else if !value.contains(where: \.isNewline) {
+                text = value
+            } else {
+                return
+            }
+            if !text.isEmpty { surface?.type(text) }
+        }
     }
 }

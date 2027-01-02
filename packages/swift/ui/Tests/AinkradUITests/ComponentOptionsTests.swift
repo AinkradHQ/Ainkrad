@@ -204,14 +204,6 @@ struct ComponentOptionsTests {
         #expect(empty != alone)
     }
 
-    /// A trailing fade draws nothing until the row is cut; cut, its trailing edge fades.
-    @Test func aTrailingFadeMasksOnlyWhenCut() throws {
-        let size = CGSize(width: 200, height: 40)
-        let plain = try png(Color.gray, size: size)
-        #expect(plain == (try png(Color.gray.coreTrailingFade(false), size: size)))
-        #expect(plain != (try png(Color.gray.coreTrailingFade(true), size: size)))
-    }
-
     /// A tile fills the height it is offered only when asked; every other stays its own height.
     @Test func aTileFillsItsHeightOnlyWhenAsked() throws {
         struct Pair: View {
