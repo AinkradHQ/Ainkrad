@@ -196,8 +196,15 @@ extension SessionTimeline {
         public let paths: [String]
         /// The command it wants to run.
         public let command: String?
+        /// The folder the command would run in, when the agent names one.
+        public let folder: String?
         /// The edits it wants to make.
         public let diffs: [FileDiff]
+        /// The arguments (`rawInput`) the card shows in no other way, as pretty-printed JSON; `nil` when there are
+        /// none.
+        public let input: String?
+        /// The address it wants to read (`rawInput.url`): the title is the agent's own words.
+        public let url: String?
         /// The plan it asks you to approve before it leaves plan mode, as Markdown.
         public let plan: String?
         /// The command's kind (`gh run view --log`), when the person can always allow it in the project

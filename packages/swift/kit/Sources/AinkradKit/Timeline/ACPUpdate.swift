@@ -97,6 +97,13 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     let purpose: String?
     /// The whole of `rawInput`, as pretty-printed JSON; `nil` while it is empty or when `command` holds it.
     let input: String?
+    /// What of `rawInput` a permission card shows in no other way: a host, a folder, a switched-off guard; `nil` when
+    /// nothing is left.
+    let unshown: String?
+    /// The address a fetch would read, from `rawInput`.
+    let url: String?
+    /// The folder a command would run in, from `rawInput` (Codex names one with every command).
+    let folder: String?
     /// The plan a "leave plan mode" request carries, from `rawInput` (Claude Code's `ExitPlanMode`).
     let plan: String?
 
@@ -117,10 +124,31 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
         command = input?["command"]?.string
         purpose = input?["description"]?.string ?? input?["reason"]?.string
         plan = input?["plan"]?.string
+        url = input?["url"]?.string
         // A command says it already, and an agent sends `{}` first and fills it in later.
-        self.input =
-            command != nil || input?.isEmpty == true
-            ? nil : Self.text(try? call.decodeIfPresent(OpenAPIValueContainer.self, forKey: .rawInput))
+        let whole = try? call.decodeIfPresent(OpenAPIValueContainer.self, forKey: .rawInput)
+        self.input = command != nil || input?.isEmpty == true ? nil : Self.text(whole)
+        folder = command == nil ? nil : input?["cwd"]?.string
+        var shown: Set<String> = []
+        // Beside its command, what the agent calls it and how long it may take change nothing a person decides.
+        // Without one, `description` can be the question itself.
+        if command != nil { shown.formUnion(["command", "description", "timeout"]) }
+        if folder != nil { shown.insert("cwd") }
+        if !diffs.isEmpty { shown.formUnion(["file_path", "path", "old_string", "new_string", "content"]) }
+        if plan != nil { shown.formUnion(["plan", "planFilePath"]) }
+        // A fetch's `prompt` is what the agent asks itself about the page.
+        if kind == .fetch, url != nil { shown.formUnion(["url", "prompt"]) }
+        unshown = Self.rest(of: whole, without: shown)
+    }
+
+    private static func rest(of value: OpenAPIValueContainer?, without shown: Set<String>) -> String? {
+        guard var object = value?.value as? [String: (any Sendable)?] else { return text(value) }
+        // A switch left off is the same as none.
+        for off in ["run_in_background", "replace_all"] where (object[off] ?? nil) as? Bool == false {
+            object[off] = nil
+        }
+        object = object.filter { !shown.contains($0.key) }
+        return object.isEmpty ? nil : text(try? OpenAPIValueContainer(unvalidatedValue: object))
     }
 
     private static func text(_ value: OpenAPIValueContainer?) -> String? {

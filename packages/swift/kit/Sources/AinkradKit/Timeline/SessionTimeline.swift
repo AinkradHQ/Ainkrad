@@ -154,7 +154,10 @@ public struct SessionTimeline: Equatable, Sendable {
                 kind: request.toolCall?.kind,
                 paths: request.toolCall?.paths ?? [],
                 command: request.toolCall?.command,
+                folder: request.toolCall?.folder,
                 diffs: request.toolCall?.diffs ?? [],
+                input: request.toolCall?.unshown,
+                url: request.toolCall?.url,
                 plan: request.toolCall?.plan,
                 always: request.always,
                 parts: request.parts
