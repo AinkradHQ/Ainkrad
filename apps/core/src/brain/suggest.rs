@@ -224,6 +224,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
         level,
         decider: facts.decider(),
         pick: ranking.chosen.clone(),
+        check: None,
         can_wait: true,
         facts: &facts,
         ranking: &ranking,

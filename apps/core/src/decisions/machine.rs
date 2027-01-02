@@ -121,6 +121,35 @@ fn rules(agent: &str) -> Rules<Machine> {
         .score("ran_project", |machine| i64::from(machine.ran_project))
 }
 
+/// Of the machines `ids`, those `project` ran on before: a session of it that the person still
+/// has worked there. One that failed before its agent did anything left nothing on the machine,
+/// and "it ran this project before" was said of a project's first session that way.
+pub(crate) async fn ran(ids: &[String], project: &str) -> laravel::Result<Vec<String>> {
+    db::table("sessions")
+        .filter(
+            db::col("runner_id").is_in(ids)
+                & db::col("project_id").eq(project)
+                & db::col("deleted_at").is_null(),
+        )
+        .filter(db::col("state").ne(State::Failed) | db::col("usage").is_not_null())
+        .pluck("runner_id")
+        .await
+}
+
+/// The person asked for a machine the rules could have used, and the rules pick another: their
+/// own choice, made without seeing the pick, says the pick was wrong. Agreeing says nothing:
+/// the machine asked for may be a default, sent with every session.
+pub fn overrode(facts: &Facts) -> bool {
+    let Some(asked) = &facts.asked else {
+        return false;
+    };
+    let ranking = rules(&facts.agent).rank(&facts.machines);
+    let usable = |id: &String| {
+        (ranking.candidates.iter()).any(|machine| &machine.id == id && machine.rejected.is_none())
+    };
+    ranking.chosen.as_ref().is_some_and(|pick| pick != asked) && usable(asked)
+}
+
 /// The facts for a session of `agent` on `project`, with the machines they are about.
 pub async fn facts(
     hub: &Hub,
@@ -137,10 +166,7 @@ pub async fn facts(
         .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
         .get()
         .await?;
-    let ran: Vec<String> = db::table("sessions")
-        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
-        .pluck("runner_id")
-        .await?;
+    let ran = ran(&ids, project).await?;
     let machines = (runners.iter())
         .map(|runner| {
             let held = busy
@@ -290,6 +316,29 @@ mod tests {
             decide(&gone).1.blocked.as_deref(),
             Some("That machine was removed. Pick another one.")
         );
+    }
+
+    #[test]
+    fn only_a_usable_machine_asked_for_over_the_pick_says_the_pick_was_wrong() {
+        let asked = |id: &str, machines| Facts {
+            asked: Some(id.into()),
+            ..facts(machines)
+        };
+        assert!(overrode(&asked(
+            "dev_a",
+            vec![machine("a", 1), machine("b", 3)]
+        )));
+        // The pick itself, no choice at all, and a machine the rules couldn't have used.
+        assert!(!overrode(&asked(
+            "dev_b",
+            vec![machine("a", 1), machine("b", 3)]
+        )));
+        assert!(!overrode(&facts(vec![machine("a", 1), machine("b", 3)])));
+        let offline = Machine {
+            online: false,
+            ..machine("a", 1)
+        };
+        assert!(!overrode(&asked("dev_a", vec![offline, machine("b", 3)])));
     }
 
     #[test]

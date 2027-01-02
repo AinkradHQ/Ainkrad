@@ -117,12 +117,14 @@ pub(crate) async fn pick_runner(
         Level::Watch => Some(pick_runner_before(hub, asked, agent, project).await),
         Level::Suggest | Level::Act => None,
     };
+    let overrode = machine::overrode(&facts);
     let waits = decisions::record(Made {
         kind: &machine::KIND,
         subject: Some(session),
         level,
         decider,
         pick: machine::pick(&facts),
+        check: overrode.then_some(false),
         can_wait: true,
         facts: &facts,
         ranking: &ranking,
@@ -130,6 +132,9 @@ pub(crate) async fn pick_runner(
             .map(|picked| Before::of(picked.as_ref().map(|runner| Some(runner.id.as_str())))),
     })
     .await;
+    if overrode && let Err(error) = trust::review(&machine::KIND).await {
+        tracing::error!(%error, "couldn't review the machine kind after the person's own choice");
+    }
     let runner = match before {
         Some(picked) => picked,
         None => (runners
@@ -197,10 +202,7 @@ async fn pick_runner_before(
         .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
         .get()
         .await?;
-    let ran: Vec<String> = db::table("sessions")
-        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
-        .pluck("runner_id")
-        .await?;
+    let ran = machine::ran(&ids, project).await?;
     let free = |runner: &Device| {
         let held = busy.iter().filter(|s| s.runner_id == runner.id).count();
         i64::from(runner.slots.unwrap_or(1)) - i64::try_from(held).unwrap_or(i64::MAX)

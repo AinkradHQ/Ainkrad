@@ -209,6 +209,7 @@ pub async fn first_usable(
             level,
             decider: "rules",
             pick: ranking.chosen.clone(),
+            check: None,
             can_wait: except.is_none(),
             facts: &facts,
             ranking: &ranking,
