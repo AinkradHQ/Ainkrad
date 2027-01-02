@@ -320,6 +320,10 @@ impl Up {
     }
 }
 
+/// How long a machine has, from when a `term.close_idle` reaches it, to find the shell idle and
+/// end it. Core waits a second longer for the answer.
+pub const CLOSE_IDLE_WITHIN: Duration = Duration::from_secs(2);
+
 /// Now, as Unix milliseconds: the clock a `term.close_idle` expiry is written and read by.
 pub fn unix_ms() -> u64 {
     SystemTime::now()

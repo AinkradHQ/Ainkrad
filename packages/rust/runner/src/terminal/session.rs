@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::TerminalId;
@@ -88,7 +88,11 @@ impl Terminals {
     /// Ends the terminal only if its shell sits idle at this moment, and answers which it did,
     /// once it has. One still opening is kept (nothing says yet what its startup files will run),
     /// and so is one asked past `expires_at`: Core has answered "kept" by then.
+    // ponytail: a frame over a second on its way to a machine whose clock runs behind Core's
+    // still ends the shell late; an answer Core acknowledges before the shell ends would close
+    // that.
     pub(super) fn close_idle(&self, req: u64, term_id: &TerminalId, expires_at: u64) {
+        let asked = Instant::now();
         let open = match self.inner.lock().get(term_id) {
             Some(Slot::Open(term)) => Some((term.pid, Arc::clone(&term.input.gate))),
             _ => None,
@@ -98,9 +102,11 @@ impl Terminals {
             self.inner.up.clone(),
         );
         std::thread::spawn(move || {
-            // The time is read under the gate: waiting for it may have used up the wait.
+            // By Core's clock and by this machine's own, whose clock may run behind. Read under
+            // the gate and again after the look at the shell: either may have used up the wait.
+            let in_time = || unix_ms() < expires_at && asked.elapsed() < term::CLOSE_IDLE_WITHIN;
             let ended = open.filter(|(sid, gate)| {
-                gate.close_if(|startup| unix_ms() < expires_at && idle(*sid, &shell, startup))
+                gate.close_if(|startup| in_time() && idle(*sid, &shell, startup) && in_time())
             });
             if let Some((sid, _)) = &ended {
                 end(*sid);
@@ -117,11 +123,19 @@ impl Terminals {
     }
 }
 
+/// Between two short programs of a loop the shell has the terminal to itself for a moment: a
+/// second look this much later sees the next one.
+const LOOKS_APART: Duration = Duration::from_millis(150);
+
 /// Whether nothing but the shell, waiting at its prompt, is in session `sid` right now, so ending
 /// it loses no work. `startup` is what ran there before anything was typed: `None` while nothing
 /// has been.
 fn idle(sid: Pid, shell: &str, startup: Option<&Others>) -> bool {
-    idle_among(&processes(), sid, rustix::process::getpid(), shell, startup)
+    let look = || idle_among(&processes(), sid, rustix::process::getpid(), shell, startup);
+    look() && {
+        std::thread::sleep(LOOKS_APART);
+        look()
+    }
 }
 
 /// [`idle`] for a process table: all of it was read, the shell has the terminal, still runs
