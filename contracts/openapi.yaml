@@ -359,6 +359,10 @@ paths:
                 name: { type: string }
                 repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL: changes it, adds it to a project with none, or null removes it" }
                 default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
+                needs:
+                  type: [array, "null"]
+                  description: "The tools its AI Sessions need, of the ones machines look for (422 for another); null follows what the repos say again"
+                  items: { type: string }
       responses:
         "200":
           description: Updated
@@ -3399,6 +3403,15 @@ components:
           type: array
           description: "Its repos, first to last. Core always sends it; events stored before projects held several lack it"
           items: { $ref: "#/components/schemas/ProjectRepo" }
+        needs:
+          type: array
+          description: "The tools its AI Sessions need, by command (git, gh, go, node, pnpm, cargo, python3, swift, docker, make): the person's own list when needs_own, else needs_read. The machine pick prefers a machine that has them all"
+          items: { type: string }
+        needs_read:
+          type: array
+          description: "What its repos' languages say it needs, as last read with GET /projects/{id}/facts"
+          items: { type: string }
+        needs_own: { type: boolean, description: "The person set needs themself, so it no longer follows the repos" }
     ProjectRepo:
       type: object
       required: [id, name, repo_url, default_branch, position]
@@ -3584,7 +3597,7 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time }
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
         memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
-        tools: { type: array, items: { type: string }, description: "The command-line tools an AI Session finds on its PATH there, of the ones the machine looks for (git, gh), from its last hello; older machines leave it out. Without gh, AI Sessions there open no pull request and read no CI" }
+        tools: { type: array, items: { type: string }, description: "The command-line tools an AI Session finds on its PATH there, of the ones the machine looks for (git, gh, go, node, pnpm, cargo, python3, swift, docker, make; machines before 0.1.5 only git and gh), from its last hello; older machines leave it out. Without gh, AI Sessions there open no pull request and read no CI" }
         free_memory_mb: { type: integer, minimum: 0, description: "The memory a new process could still get there, in MB, from its last heartbeat (every 20 seconds while online); older machines leave it out" }
         low_memory: { type: boolean, description: "It is short of memory right now (macOS reports memory pressure; Linux has under a tenth of its memory left): AI Sessions there get slow, and Core gives new ones to another machine when it can. Left out when false" }
         outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
@@ -3841,7 +3854,7 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), permission_rules.changed (data: {id}; load GET /permission-rules again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            memory.changed (data: MemoryChanged), memory.used (data: {session_id}: the session was told memories, at its start or with a prompt; load GET /brain/memories again), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), permission_rules.changed (data: {id}; load GET /permission-rules again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -4441,6 +4454,7 @@ components:
         left_out: { type: integer, format: int64, description: "Those that didn't fit on the page" }
         words: { type: integer, format: int64, description: "The words of its memories" }
         page: { type: integer, format: int64, description: "The most words of memories a page holds" }
+        rules: { type: string, description: "Ainkrad's own rules, word for word as a new session's machine tells its agent: how to branch and commit in the project's repos, to share its plan, to say when it stops short" }
       example: { text: "Notes from Ainkrad, kept for the person you are working for. …\n\nAbout this project:\n- Use pnpm here, never npm.", memories: 1, left_out: 0, words: 5, page: 600 }
     Decision:
       type: object
