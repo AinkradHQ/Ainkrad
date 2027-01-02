@@ -112,14 +112,15 @@ struct AskDock: View {
         let ours = ask.kind == .execute || (changesFiles && acceptEdits != nil)
         var list = ordered.filter { !ours || Role($0.kind) != .allowAlways }.map { option in
             let role = Role(option.kind)
+            let plan = ask.plan == nil ? nil : PlanAnswer(option)
             return AskChoice(
-                id: option.id, title: Text(title(option, role)), short: Text(short(option, role)), help: option.name,
-                role: role
+                id: option.id, title: Text(plan?.title ?? title(option, role)),
+                short: Text(plan?.short ?? short(option, role)), help: plan?.help ?? option.name, role: role
             ) {
                 let taken = await model.answer(ask.id, option: option.id)
                 // "Always" on a plan also changes the session's mode: say so rather than switch silently.
-                if taken, ask.plan != nil, role == .allowAlways {
-                    model.showToast(ToastItem("Approved the plan. From now on: \(option.name)"))
+                if taken, let plan, role == .allowAlways {
+                    model.showToast(ToastItem("Approved the plan. From now on: \(plan.mode ?? option.name)"))
                 }
             }
         }
@@ -266,6 +267,40 @@ struct AskDock: View {
         case .rejectOnce: "Deny"
         case .rejectAlways: "Always deny"
         case .other: option.name
+        }
+    }
+}
+
+/// A plan's answer in a plan's words. The agent's own read "Allow once" (a command's wording, for "approve, and ask
+/// me before each edit") and "Yes, and bypass permissions" (2027-01-01 walk).
+struct PlanAnswer: Equatable {
+    let title: String
+    let short: String
+    let help: String
+    /// The mode the session is in from then on, when the answer also switches it.
+    var mode: String?
+
+    init(_ option: SessionTimeline.AskOption) {
+        // The agent names the mode in the option's id ("acceptEdits"), or only in its words.
+        let kind = [ModeKind(option.id), ModeKind(option.name)].first { $0 != .other } ?? .other
+        switch option.kind {
+        case .allowOnce:
+            (title, short, help) = ("Approve", "Approve", "Starts on the plan, and asks before each edit and command")
+        case .rejectOnce, .rejectAlways:
+            (title, short) = ("Send Back", "Send Back")
+            help = "Keeps planning. To say what to change, write it in the box and send instead"
+        case .allowAlways:
+            switch kind {
+            case .edit: (title, short) = ("Approve and accept edits", "Accept edits")
+            case .auto: (title, short) = ("Approve and use Auto mode", "Auto")
+            case .bypass: (title, short) = ("Approve and bypass permissions", "Bypass")
+            default: (title, short) = (option.name, option.name)
+            }
+            mode = kind.word
+            help =
+                kind.word.flatMap { word in ModeWords.note(word).map { "Starts on the plan in \(word): \($0)" } }
+                ?? option.name
+        case nil: (title, short, help) = (option.name, option.name, option.name)
         }
     }
 }

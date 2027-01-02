@@ -208,6 +208,42 @@ struct SessionThreadTests {
         #expect(Session.askLine(kind: open.kind?.rawValue, title: open.title) == "Has a plan, and wants to start on it")
     }
 
+    /// Sending a plan back is the person's answer, not a fault: no failed step, no "You stopped it."
+    @Test func aPlanSentBackIsOneCalmLine() throws {
+        let call =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Approve Plan","kind":"switch_mode","status":"failed"}"#
+        let options =
+            #"[{"option_id":"bypassPermissions","name":"Yes, and bypass permissions","kind":"allow_always"},{"option_id":"acceptEdits","name":"Yes, and auto-accept edits","kind":"allow_always"},{"option_id":"default","name":"Yes, and manually approve edits","kind":"allow_once"},{"option_id":"plan","name":"No, keep planning","kind":"reject_once"}]"#
+        let ask =
+            #"{"ask_id":"q1","tool_call":{"toolCallId":"t1","title":"Approve Plan","kind":"switch_mode","rawInput":{"plan":"1. Add tests"}},"options":\#(options)}"#
+        let rows = [
+            (0, "user", #"{"text":"Plan it"}"#), (1, "acp", call), (2, "ask", ask),
+            (9, "answer", #"{"ask_id":"q1","option_id":"plan"}"#), (10, "turn_end", #"{"stop_reason":"cancelled"}"#),
+            (20, "user", #"{"text":"Go on"}"#), (25, "turn_end", #"{"stop_reason":"cancelled"}"#),
+        ]
+        let items = try timeline(rows).items
+        let blocks = ThreadBlock.blocks(items)
+        guard blocks.count == 4, case .plan(_, "1. Add tests", false, _) = blocks[1], case .you = blocks[2],
+            // A turn the person did stop still says so.
+            case .note(_, let stopped) = blocks[3]
+        else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        #expect(stopped.text == "You stopped it.")
+
+        // The card's answers are a plan's, not a command's.
+        let open = try #require(try timeline(Array(rows.prefix(3))).openAsk)
+        #expect(
+            open.options.map { PlanAnswer($0).title } == [
+                "Approve and bypass permissions", "Approve and accept edits", "Approve", "Send Back",
+            ])
+        #expect(open.options.map { PlanAnswer($0).mode } == ["Bypass permissions", "Accept edits", nil, nil])
+        #expect(
+            PlanAnswer(open.options[1]).help
+                == "Starts on the plan in Accept edits: Edits files without asking; asks before commands")
+    }
+
     @Test func aPatchSplitsIntoHunksThatApplyAlone() {
         let patch =
             "diff --git a/n.txt b/n.txt\n--- a/n.txt\n+++ b/n.txt\n@@ -1,3 +1,3 @@\n 1\n-2\n+two\n@@ -27,3 +27,3 @@\n 27\n-28\n+twenty-eight\n"

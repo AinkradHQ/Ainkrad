@@ -212,7 +212,7 @@ private struct AnsweredPlan: View {
 
     var body: some View {
         FoldedLine(
-            approved ? "Approved plan" : "Plan sent back",
+            approved ? "You approved the plan" : "You sent the plan back",
             show: choice.isEmpty ? "Show the plan" : "Show the plan. You chose: \(choice)", hide: "Hide the plan"
         ) {
             CoreMarkdown(text).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)

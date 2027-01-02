@@ -62,9 +62,20 @@ enum ThreadBlock: Identifiable, Equatable {
             release()
             blocks.append(block)
         }
+        // An answered plan is one folded line, "You sent the plan back": its step ("Approve Plan · Failed", in red)
+        // and the end of the turn it was sent back in ("You stopped it.") said a fault where the person only asked
+        // for a change (2027-01-01 walk).
+        let planned = Set(
+            items.compactMap { item -> String? in
+                guard case .ask(let ask) = item.content, !ask.isOpen, !(ask.plan ?? "").isEmpty else { return nil }
+                return ask.stepID
+            })
+        var sentBack = false
         for item in items {
             switch item.content {
-            case .user(let text): append(.you(id: item.id, text: text))
+            case .user(let text):
+                sentBack = false
+                append(.you(id: item.id, text: text))
             case .message(let message):
                 guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 append(.answer(id: item.id, text: message.text))
@@ -73,6 +84,7 @@ enum ThreadBlock: Identifiable, Equatable {
                 guard !text.isEmpty else { continue }
                 release()
                 held = (item, text)
+            case .step(let step) where planned.contains(step.id): continue
             case .step(let step):
                 if let thought = held {
                     held = nil
@@ -83,10 +95,13 @@ enum ThreadBlock: Identifiable, Equatable {
             // and the time it waited for you doesn't count as work.
             case .ask(let ask) where !ask.isOpen && !(ask.plan ?? "").isEmpty:
                 let approved = ask.chosen.map { $0.kind == .allowOnce || $0.kind == .allowAlways } ?? false
-                append(.plan(id: item.id, text: ask.plan ?? "", approved: approved, choice: ask.chosen?.name ?? ""))
+                sentBack = !approved
+                let choice = ask.chosen.map { PlanAnswer($0).title } ?? ""
+                append(.plan(id: item.id, text: ask.plan ?? "", approved: approved, choice: choice))
             case .ask(let ask) where !ask.isOpen:
                 add(.ask(ask), item, waited: item.updatedAt.timeIntervalSince(item.at), to: &blocks)
             case .ask: continue
+            case .turnEnd(let end) where sentBack && end.stopReason == .cancelled: sentBack = false
             case .turnEnd(let end):
                 if let note = note(for: end) { append(.note(id: item.id, note)) }
             case .state(let state, let error):

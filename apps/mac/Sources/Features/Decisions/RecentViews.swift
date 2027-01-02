@@ -55,12 +55,14 @@ private struct DecisionRow: View {
                 HStack(spacing: Space.s3) {
                     IconTile(DecisionWords.symbol(of: decision.kind), hue: decision.right == false ? .amber : .accent)
                     VStack(alignment: .leading, spacing: Space.half) {
+                        // What happened takes a second line in a narrow tile: tiled to a third it was cut before
+                        // it said which request (2027-01-01 walk).
                         Text(DecisionWords.line(decision, subject: model.subject(of: decision)))
                             .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                            .lineLimit(open ? nil : 2)
                         Text(DecisionWords.why(decision)).coreFont(size: MacTextSize.detail)
-                            .foregroundStyle(GlassInk.tertiary)
+                            .foregroundStyle(GlassInk.tertiary).lineLimit(open ? nil : 1)
                     }
-                    .lineLimit(open ? nil : 1)
                     Spacer(minLength: Space.s2)
                     if let check { CoreChip(check, compact: true) }
                     RouteDots(decision: decision)
