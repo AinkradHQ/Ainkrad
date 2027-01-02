@@ -22,9 +22,10 @@ extension TerminalsModel {
     func shows(_ id: String) -> Bool { shells.shows(id) }
 
     /// The first time the tab shows with no terminal at all (and its machine online), one is made in the AI Session's
-    /// worktree, in its first repo, sized for the panel. Once per session, unless that one is deleted.
+    /// worktree, in its first repo, sized for the panel. Once per session, unless that one is deleted. A closed panel
+    /// opens none: its view, still leaving, asked again once its idle shell was ended and removed (2027-01-02 walk).
     func openForPanel(_ session: Session) async {
-        guard loaded, sessionTerminal(session) == nil, !askedPanel.contains(session.id),
+        guard loaded, !panelClosed, sessionTerminal(session) == nil, !askedPanel.contains(session.id),
             machine(session.runnerId)?.online == true
         else { return }
         askedPanel.insert(session.id)

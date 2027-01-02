@@ -151,11 +151,23 @@ struct SidePanelTests: TerminalFixtures {
         var toasts: [String] = []
         model.showToast = { toasts.append($0.message) }
 
+        let opening = Task { await model.openForPanel(session("s1")) }
+        try await until { !model.makingPanel.isEmpty || !model.shells.started.isEmpty }
         model.closePanel()
-        await model.openForPanel(session("s1"))
+        await opening.value
 
         try await until { toasts == ["Terminal ended with the side panel"] }
         #expect(model.shells.started.isEmpty)
+    }
+
+    /// The panel's view, still leaving, asked for a shell once its idle one was ended and removed (2027-01-02 walk).
+    @Test func aClosedPanelOpensNoShell() async throws {
+        let core = FakeCore([:])
+        let (model, scratch) = model(core: try connection(core), terminals: [])
+        _ = scratch
+        model.closePanel()
+        await model.openForPanel(session("s1"))
+        #expect(await core.paths.isEmpty)
     }
 
     @Test func closingThePanelIsDecidedByTheModelWithNothingOnScreen() throws {
