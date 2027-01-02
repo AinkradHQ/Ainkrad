@@ -17,6 +17,7 @@ pub mod logins;
 pub mod machine;
 pub mod mcp;
 pub mod outbox;
+mod output;
 pub mod release;
 mod requests;
 mod self_update;

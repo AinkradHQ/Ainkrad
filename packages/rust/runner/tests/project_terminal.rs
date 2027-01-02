@@ -168,7 +168,7 @@ fn a_checkout_still_opens_once_its_branch_is_gone_from_the_remote() {
 }
 
 #[test]
-fn an_empty_repo_says_to_push_a_first_commit() {
+fn an_empty_repo_says_to_create_a_first_commit() {
     let root = tempfile::tempdir().unwrap();
     let bare = root.path().join("empty.git");
     git(

@@ -6,6 +6,9 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+use crate::output::output_within;
 
 /// The variable OpenCode reads inline config from.
 const OPENCODE_CONFIG: &str = "OPENCODE_CONFIG_CONTENT";
@@ -15,6 +18,9 @@ const SKIPS: [&str; 3] = [
     "--dangerously-bypass-approvals-and-sandbox",
     "--yolo",
 ];
+/// `opencode --version` answers within a second or so; one still running after this has hung, and
+/// the session waits behind it.
+const VERSION_LIMIT: Duration = Duration::from_secs(5);
 
 fn program(command: &[String]) -> &str {
     let first = command.first().map_or("", String::as_str);
@@ -24,12 +30,24 @@ fn program(command: &[String]) -> &str {
         .unwrap_or(first)
 }
 
+fn major(version: &str) -> Option<u32> {
+    let first = version.trim().trim_start_matches('v').split('.').next();
+    first.and_then(|n| n.parse().ok())
+}
+
+/// What `program --version` prints, when a version can be read in it. Blocking.
+fn read_version(program: &str) -> Option<String> {
+    let mut command = Command::new(program);
+    command.arg("--version").env("PATH", crate::tools::path());
+    let out = output_within(command, VERSION_LIMIT)?;
+    Some(String::from_utf8_lossy(&out).into_owned()).filter(|version| major(version).is_some())
+}
+
 /// OpenCode's config that makes it ask before edits, commands, the web and paths outside its
 /// folder. `version` is what `opencode --version` prints: 2 and later read `permissions` (rules,
 /// after its base policy that allows all), earlier ones `permission` (a map).
 fn opencode_config(version: &str) -> &'static str {
-    let major = version.trim().trim_start_matches('v').split('.').next();
-    if major.and_then(|n| n.parse::<u32>().ok()).unwrap_or(1) >= 2 {
+    if major(version).unwrap_or(1) >= 2 {
         r#"{"permissions":[{"action":"edit","resource":"*","effect":"ask"},{"action":"shell","resource":"*","effect":"ask"},{"action":"webfetch","resource":"*","effect":"ask"},{"action":"websearch","resource":"*","effect":"ask"},{"action":"external_directory","resource":"*","effect":"ask"}]}"#
     } else {
         r#"{"permission":{"edit":"ask","bash":"ask","webfetch":"ask","external_directory":"ask"}}"#
@@ -42,12 +60,7 @@ pub fn turn_on(command: &[String], env: &mut BTreeMap<String, String>) {
     if program(command) != "opencode" || env.contains_key(OPENCODE_CONFIG) {
         return;
     }
-    let version = Command::new(&command[0])
-        .arg("--version")
-        .env("PATH", crate::tools::path())
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-        .unwrap_or_default();
+    let version = read_version(&command[0]).unwrap_or_default();
     env.insert(
         OPENCODE_CONFIG.to_owned(),
         opencode_config(&version).to_owned(),
@@ -55,7 +68,7 @@ pub fn turn_on(command: &[String], env: &mut BTreeMap<String, String>) {
 }
 
 /// Whether the agent asks before it acts, when the machine can tell: `modes` says it offers
-/// modes, `env` is what its `config.toml` sets.
+/// modes, `env` is what its `config.toml` sets. Blocking: it asks OpenCode for its version.
 pub fn asks(command: &[String], modes: bool, env: &BTreeMap<String, String>) -> Option<bool> {
     if command.iter().any(|arg| SKIPS.contains(&arg.as_str())) {
         return Some(false);
@@ -63,7 +76,10 @@ pub fn asks(command: &[String], modes: bool, env: &BTreeMap<String, String>) -> 
     match program(command) {
         _ if modes => Some(true),
         // Its owner wrote its config: what that allows isn't read here.
-        "opencode" => (!env.contains_key(OPENCODE_CONFIG)).then_some(true),
+        // Without its version the config it reads is a guess, so it isn't said to ask.
+        "opencode" => {
+            (!env.contains_key(OPENCODE_CONFIG)).then(|| read_version(&command[0]).is_some())
+        }
         // Antigravity asks unless started with its skip flag.
         "agy" => Some(true),
         _ => None,
@@ -73,6 +89,7 @@ pub fn asks(command: &[String], modes: bool, env: &BTreeMap<String, String>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
     fn command(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -101,10 +118,15 @@ mod tests {
             asks(&command(&["npx", "-y", "claude-agent-acp"]), true, &none),
             Some(true)
         );
-        assert_eq!(
-            asks(&command(&["/opt/bin/opencode", "acp"]), false, &none),
-            Some(true)
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let opencode = dir.path().join("opencode");
+        std::fs::write(&opencode, "#!/bin/sh\necho 1.19.6\n").unwrap();
+        std::fs::set_permissions(&opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let installed = command(&[opencode.to_str().unwrap(), "acp"]);
+        assert_eq!(asks(&installed, false, &none), Some(true));
+        // Its version can't be read.
+        let gone = command(&["/nowhere/opencode", "acp"]);
+        assert_eq!(asks(&gone, false, &none), Some(false));
         assert_eq!(asks(&command(&["opencode", "acp"]), false, &own), None);
         assert_eq!(asks(&command(&["agy", "acp"]), false, &none), Some(true));
         let skips = command(&["agy", "acp", "--dangerously-skip-permissions"]);

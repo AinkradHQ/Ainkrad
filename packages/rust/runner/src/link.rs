@@ -189,8 +189,11 @@ async fn serve(
                 match frame {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str::<Down>(&text) {
                         Ok(Down::Ping) => {
-                            // ponytail: two short commands on macOS, every 20 s, on this task.
-                            let memory = crate::join::memory_now();
+                            // Off the runtime's thread: on macOS it runs two commands.
+                            let memory = tokio::task::spawn_blocking(crate::join::memory_now)
+                                .await
+                                .ok()
+                                .flatten();
                             let pong = Up::Pong {
                                 free_memory_mb: memory.map(|now| now.free_mb),
                                 low_memory: memory.map(|now| now.low),

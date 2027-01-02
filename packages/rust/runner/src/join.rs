@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::tls::{RootCerts, TlsConfig};
 
+use crate::output::output_within;
 use crate::state::{Credentials, State};
 use crate::{Error, Result};
 
@@ -208,16 +209,22 @@ pub struct MemoryNow {
     pub low: bool,
 }
 
+/// `vm_stat` and `sysctl` answer in milliseconds; one still running after this has hung, and the
+/// link's heartbeat waits behind it.
+const MEMORY_LIMIT: Duration = Duration::from_secs(2);
+
 /// This computer's memory right now; `None` if unread. Linux: `MemAvailable`, low under a tenth of
 /// `MemTotal`. macOS: the pages a process can get without swapping, low when the system itself
-/// reports memory pressure (swap in use says nothing there: it stays used long after).
+/// reports memory pressure (swap in use says nothing there: it stays used long after). Blocking.
 pub fn memory_now() -> Option<MemoryNow> {
     if cfg!(target_os = "linux") {
         return linux_memory(&std::fs::read_to_string("/proc/meminfo").ok()?);
     }
     let said = |program: &str, args: &[&str]| {
-        let out = Command::new(program).args(args).output().ok()?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        let mut command = Command::new(program);
+        command.args(args);
+        let out = output_within(command, MEMORY_LIMIT)?;
+        Some(String::from_utf8_lossy(&out).into_owned())
     };
     mac_memory(
         &said("vm_stat", &[])?,
