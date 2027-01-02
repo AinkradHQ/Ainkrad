@@ -1,6 +1,9 @@
 //! The system's process table, as far as a terminal needs it: who is in a shell's session, in
 //! what state, using what, and since when.
 
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, getsid};
@@ -42,6 +45,9 @@ pub(super) struct Process {
     pub(super) born: Option<Duration>,
 }
 
+/// `ps` takes about 10 ms; one still running after this has hung.
+const PS_LIMIT: Duration = Duration::from_secs(2);
+
 /// Every process with its state: `/proc/<pid>/stat` on Linux, `ps` elsewhere.
 pub(super) fn processes() -> Table {
     let mut table = Table {
@@ -76,22 +82,20 @@ pub(super) fn processes() -> Table {
     }
     // ponytail: runs `ps` (about 10 ms) for every usage report and paused check; read the
     // process table directly if it ever shows up in a profile.
-    let out = std::process::Command::new("ps")
-        .args([
-            "-A",
-            "-o",
-            "pid=,ppid=,stat=,tpgid=,time=,rss=,etime=,comm=",
-        ])
-        .output();
-    let Ok(out) = out else {
+    let mut ps = Command::new("ps");
+    ps.args([
+        "-A",
+        "-o",
+        "pid=,ppid=,stat=,tpgid=,time=,rss=,etime=,comm=",
+    ]);
+    let Some(out) = output_within(ps, PS_LIMIT) else {
         table.complete = false;
         return table;
     };
     // `ps` counts whole seconds, so a start reads up to a second off: enough to tell a process
     // from a later one with its pid, which is all it is for.
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
-    table.complete = out.status.success();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in String::from_utf8_lossy(&out).lines() {
         match ps_line(line) {
             Some((mut process, age)) => {
                 process.born = now.zip(age).and_then(|(now, age)| now.checked_sub(age));
@@ -107,6 +111,26 @@ pub(super) fn processes() -> Table {
         }
     }
     table
+}
+
+/// What `command` printed, or `None` when it failed or was still running after `limit`: then it
+/// is stopped. A terminal's input waits behind this read, so it must end.
+fn output_within(mut command: Command, limit: Duration) -> Option<Vec<u8>> {
+    let mut child = (command.stdout(Stdio::piped()).stderr(Stdio::null()))
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (done, printed) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = done.send(stdout.read_to_end(&mut out).map(|_| out));
+    });
+    let out = printed.recv_timeout(limit);
+    if out.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().ok()?;
+    status.success().then_some(out.ok()?.ok()?)
 }
 
 /// One `/proc/<pid>/stat`: `pid (command) state ppid pgrp session tty tpgid … utime stime …
@@ -186,6 +210,21 @@ fn cpu_time(text: &str) -> Option<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_that_hangs_is_stopped_at_its_limit() {
+        let mut echo = Command::new("echo");
+        echo.arg("hi");
+        assert_eq!(
+            output_within(echo, Duration::from_secs(5)).as_deref(),
+            Some(&b"hi\n"[..])
+        );
+        let mut sleep = Command::new("sleep");
+        sleep.arg("30");
+        let asked = std::time::Instant::now();
+        assert_eq!(output_within(sleep, Duration::from_millis(50)), None);
+        assert!(asked.elapsed() < Duration::from_secs(5));
+    }
 
     #[test]
     fn ps_times_read_minutes_past_an_hour_and_days() {

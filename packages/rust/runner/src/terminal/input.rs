@@ -83,8 +83,6 @@ impl Gate {
         if self.closed() {
             return Ok(());
         }
-        // ponytail: read under the lock with no time limit, as the close's own read is; a limit
-        // if `ps` ever hangs.
         self.startup.get_or_init(beside);
         let wrote = write();
         self.touch();
