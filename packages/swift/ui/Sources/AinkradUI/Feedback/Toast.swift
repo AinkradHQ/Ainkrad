@@ -110,7 +110,8 @@ public struct CoreToast: View {
         .foregroundStyle(GlassInk.primary)
         .padding(.horizontal, Space.s3)
         .padding(.vertical, Space.s2)
-        .coreGlass(radius: Radius.cardMac)
+        // The outer surface, as a menu has: on glass the top bar's tab titles showed through its words.
+        .coreFrame(radius: Radius.cardMac)
         .accessibilityElement(children: .contain)
     }
 }
