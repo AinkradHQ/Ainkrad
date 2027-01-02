@@ -3,7 +3,7 @@ import AinkradUI
 import SwiftUI
 
 /// New Project (the mockup's `wizard.js`): pick one or more repos from GitHub, or paste a link, then confirm the name and
-/// each repo's default branch. Return continues and creates, Escape cancels.
+/// each repo's base branch. Return continues and creates, Escape cancels.
 struct NewProjectSheet: View {
     @Environment(ProjectsModel.self) private var model
 
@@ -271,8 +271,10 @@ private struct RepoRow: View {
             isPrivate = repo._private
             language = repo.language
             taken = draft.isTaken(repo.fullName)
-            // "Swift · updated 3 h ago", as the mockup words it; the default branch shows on the next step.
+            // "Swift · updated 3 h ago", as the mockup words it; the default branch shows on the next step. A repo
+            // nobody pushed to says "Empty" first: it has no branch, and no session can start there yet.
             let about = [
+                repo.size == 0 ? "Empty" : nil,
                 repo.language ?? (repo._private ? "Private repo" : "Public repo"),
                 repo.pushedAt.map { "updated \(BranchWords.ago($0))" },
             ].compactMap { $0 }.joined(separator: " · ")
@@ -335,7 +337,7 @@ private struct RepoRow: View {
     }
 }
 
-/// Step 2: the project's picture, its name, and each repo's default branch.
+/// Step 2: the project's picture, its name, and each repo's base branch.
 private struct ProjectDetails: View {
     let draft: NewProjectDraft
     @Environment(ProjectsModel.self) private var model
@@ -366,7 +368,7 @@ private struct ProjectDetails: View {
                     }
                 }
                 GridRow(alignment: .top) {
-                    label("Default branches").padding(.top, Space.s2)
+                    label("Base branches").padding(.top, Space.s2)
                     VStack(spacing: Space.s2 - 2) {
                         ForEach(draft.picks) { pick in BranchRow(pick: pick, list: draft.branchLists[pick.fullName]) }
                     }
@@ -415,9 +417,9 @@ private struct BranchRow: View {
                     .disabled(!loaded)
                     .help("The branch new AI Sessions start from in this repo")
             }
-            if case .failed(let why) = list {
-                Text(why).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
-                    .help(why)
+            if let note {
+                Text(note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
+                    .help(note)
             }
         }
         .padding(.leading, Space.s3 - 2)
@@ -428,6 +430,16 @@ private struct BranchRow: View {
 
     private var loaded: Bool {
         if case .loaded = list { true } else { false }
+    }
+
+    /// Why the branches can't be picked: they didn't load, or the repo has none yet.
+    private var note: String? {
+        switch list {
+        case .failed(let why): why
+        case .loaded(_, let names) where names.isEmpty:
+            "Empty: no commits yet. Create its first commit from the project’s Repos card."
+        default: nil
+        }
     }
 
     /// The repo's branches with the default marked; until they load, only the branch it has (empty: GitHub's default).

@@ -65,7 +65,8 @@ extension View {
     /// The one modal frame: the content padded on the Look's surface, rounded, raised on a deep shadow, and rising in.
     public func coreModalFrame(width: CGFloat = CoreModalWidth.regular) -> some View {
         padding(Space.s6)
-            .frame(width: width)
+            // Narrower where its window is: a fixed width ran past a third-of-the-screen tile.
+            .frame(maxWidth: width)
             .coreFrame(radius: Radius.pane)
             .shadow(color: GlassInk.shade(0.35), radius: 40, y: 16)
             .coreModalEntrance()
@@ -141,11 +142,18 @@ private struct ModalLayer: View {
                     .accessibilityHidden(true)
                     .transition(.opacity)
                 top.view
+                    // A margin where the window is narrower than the modal.
+                    .padding(Space.s4)
                     .coreEscape {
                         if !Self.runsOwnCancel() { top.dismiss() }
                         return true
                     }
                     .id(top.id)
+                    // What the modal asks for itself (a sheet's "Delete…" confirmation) is drawn over it, the whole
+                    // layer wide. Its request leaves through this overlay, so the host that drew the modal never saw
+                    // it and nothing opened (2027-01-01 walk).
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .modifier(ModalHost(dim: dim, changed: { _ in }))
                     .transition(.opacity)
             }
         }

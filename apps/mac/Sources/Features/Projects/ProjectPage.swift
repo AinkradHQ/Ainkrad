@@ -12,7 +12,6 @@ struct ProjectPage: View {
     @Environment(ProjectsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @State private var width: CGFloat = 0
-    @State private var renaming = false
     @State private var newName = ""
 
     var body: some View {
@@ -27,11 +26,21 @@ struct ProjectPage: View {
                 .onChange(of: proxy.size.width, initial: true) { width = proxy.size.width }
         }
         .background { keys }
-        .task(id: project.id) { await model.refreshFacts(project.id, refresh: false) }
+        // The page can stay open for hours: its facts were read once, when it opened, so branches and pull requests
+        // made since never showed (2027-01-01 walk). Core keeps GitHub's answer for minutes, so asking again is cheap.
+        .task(id: project.id) {
+            while !Task.isCancelled {
+                await model.refreshFacts(project.id, refresh: false)
+                try? await Task.sleep(for: .seconds(ProjectsModel.factsEvery))
+            }
+        }
+        // An AI Session made or pushed a branch, or its pull request opened: GitHub has news now.
+        .onChange(of: model.branchesKey(of: project.id)) { Task { await model.refreshFacts(project.id) } }
         .task(id: "\(project.id) \(model.page.timeline.days)") {
             await model.loadTimeline(project.id, days: model.page.timeline.days)
         }
-        .coreModal(isPresented: $renaming) { renameSheet }
+        .coreModal(isPresented: $model.page.renaming) { renameSheet }
+        .onChange(of: model.page.renaming) { if model.page.renaming { newName = project.name } }
         .coreModal(isPresented: signingIn) { GitHubSignInSheet() }
         .background {
             Color.clear.coreConfirm(
@@ -58,7 +67,7 @@ struct ProjectPage: View {
         HStack(alignment: .top, spacing: Space.s3) {
             ProjectRail(project: project)
             VStack(spacing: Space.s3) {
-                ProjectHeader(project: project, narrow: layout == .one, menu: menu)
+                ProjectHeader(project: project, narrow: width < ProjectLayout.roomy, menu: menu)
                 content.frame(maxHeight: .infinity, alignment: .top)
             }
         }
@@ -75,7 +84,7 @@ struct ProjectPage: View {
         switch model.page.section {
         case .overview: ProjectOverview(project: project, layout: layout)
         case .sessions: ProjectSessionsPage(project: project, narrow: layout == .one)
-        case .branches: ProjectBranchesPage(project: project, narrow: layout == .one)
+        case .branches: ProjectBranchesPage(project: project, narrow: width < ProjectLayout.roomy)
         case .settings: ProjectSettingsPage(project: project)
         }
     }
@@ -84,10 +93,7 @@ struct ProjectPage: View {
 
     private var menu: [CoreDropdownItem] {
         var items = [
-            CoreDropdownItem("Rename…", symbol: "pencil") {
-                newName = project.name
-                renaming = true
-            },
+            CoreDropdownItem("Rename…", symbol: "pencil") { model.page.renaming = true },
             CoreDropdownItem("Add Repo…", symbol: "plus") { model.startAddRepo(project) },
         ]
         let repos = project.repoList
@@ -128,15 +134,15 @@ struct ProjectPage: View {
             CoreTextField("Name", placeholder: project.name, text: $newName).onSubmit(rename)
         } footer: {
             CoreDialogFooter(
-                cancel: CoreAction("Cancel", key: .cancel) { renaming = false },
+                cancel: CoreAction("Cancel", key: .cancel) { model.page.renaming = false },
                 primary: CoreAction("Rename", key: .primary, run: rename))
         }
     }
 
     /// The field's Return and the Rename button's both land here: only the first renames.
     private func rename() {
-        guard renaming else { return }
-        renaming = false
+        guard model.page.renaming else { return }
+        model.page.renaming = false
         Task { await model.rename(project.id, to: newName) }
     }
 
@@ -233,13 +239,8 @@ private struct ProjectHeader: View {
                 .layoutPriority(1)
                 Spacer(minLength: Space.s3)
                 if !narrow && !fresh { HereField(project: project, header: true).frame(maxWidth: Rail.field) }
-                CoreDropdown(items: menu) {
-                    Image(systemName: "ellipsis").coreFont(size: MacTextSize.body, weight: .medium)
-                        .foregroundStyle(GlassInk.secondary)
-                        .frame(width: MacSize.controlMd, height: MacSize.controlMd)
-                        .contentShape(coreShape(Radius.control))
-                }
-                .help("More for this project: Rename, Add Repo, Remove Repo, Project Settings, Delete")
+                CoreDropdown(items: menu) { CoreIconLabel("ellipsis") }
+                    .help("More for this project: Rename, Add Repo, Remove Repo, Project Settings, Delete")
             }
             if narrow && !fresh { HereField(project: project, header: true) }
         }
@@ -264,9 +265,10 @@ private struct ProjectHeader: View {
     }
 }
 
-/// "Start an AI Session here…" (the mockup's `Here()`): the focus as a chip, the task, Return starts. In the header the
-/// chip is a menu of the project and each repo; under a row it names that branch or pull request, and Escape closes it.
-/// When the machine is offline or has no agent, the field is off and says why.
+/// "Start an AI Session here…" (the mockup's `Here()`): the focus as a chip, the task, Return starts. The box grows
+/// with the task, and once there is one it shows the agent, mode and machine under it. In the header the chip is a menu
+/// of the project and each repo; under a row it names that branch or pull request, and Escape closes it. When the
+/// machine is offline or has no agent, the field is off and says why.
 struct HereField: View {
     let project: Project
     /// The header's field: its focus comes from the page and its chip is a menu.
@@ -279,12 +281,39 @@ struct HereField: View {
     @Environment(ProjectsModel.self) private var model
     @Environment(ShellModel.self) private var shell
     @State private var text = ""
+    @State private var draft = SessionDraft()
     @FocusState private var typing: Bool
 
     var body: some View {
-        let focus = self.focus ?? model.page.focus
         let blocker = model.startBlocker(project)
-        HStack(spacing: Space.s2) {
+        VStack(alignment: .leading, spacing: 0) {
+            line(blocker)
+                .frame(minHeight: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg + Space.s1)
+            if !text.isEmpty {
+                CoreFlow(spacing: Space.s1, lineSpacing: Space.s1) {
+                    AgentPicker(draft: $draft, stores: model.stores)
+                    ModePicker(draft: $draft, stores: model.stores)
+                    MachinePicker(draft: $draft, stores: model.stores)
+                }
+                .lineLimit(1)
+                .padding(.bottom, Space.s1)
+            }
+        }
+        .padding(.horizontal, Space.s2)
+        .background(GlassInk.well, in: coreShape(Radius.control))
+        .help(blocker ?? "")
+        .onAppear {
+            draft.preset = .stored(model.defaults)
+            if close != nil || big { typing = true }
+        }
+        // Read again as a task begins: a default changed in Settings since the box appeared counts.
+        .onChange(of: text.isEmpty) { _, empty in if !empty { draft.preset = .stored(model.defaults) } }
+        .onChange(of: model.page.focusRequest) { if header { typing = true } }
+    }
+
+    private func line(_ blocker: String?) -> some View {
+        let focus = self.focus ?? model.page.focus
+        return HStack(spacing: Space.s2) {
             if header && project.repoList.count > 1 {
                 CoreDropdown(items: focusItems(focus)) { FocusChip(focus: focus, project: project, menu: true) }
                     .help("Pick what the AI Session is about. It still gets every repo.")
@@ -292,7 +321,10 @@ struct HereField: View {
             } else {
                 FocusChip(focus: focus, project: project, menu: false)
             }
-            TextField(blocker ?? placeholder ?? focus.placeholder, text: $text)
+            // Wraps and grows: one line showed the first eight words of a long task (2027-01-01 walk).
+            TextField(blocker ?? placeholder ?? focus.placeholder, text: $text, axis: .vertical)
+                .lineLimit(1...6)
+                .padding(.vertical, Space.s1)
                 .textFieldStyle(.plain)
                 .coreFont(size: MacTextSize.body)
                 .focused($typing)
@@ -314,27 +346,25 @@ struct HereField: View {
                     .help("Open Machines to add a machine or install an agent")
             }
             if !text.isEmpty {
+                let reason = model.startBlocker(project, picked: draft)
                 Button(model.starting ? "Starting…" : "Start") { start() }
                     .buttonStyle(CoreButtonStyle(.prominent, size: .small, busy: model.starting))
                     .environment(\.coreKeycap, "⏎")
                     .fixedSize()
-                    .help("Start the AI Session (Return)")
+                    .disabled(reason != nil)
+                    .help(reason ?? "Start the AI Session (Return)")
             }
         }
-        .padding(.horizontal, Space.s2)
-        .frame(height: big ? MacSize.controlLg + Space.s3 : MacSize.controlLg + Space.s1)
-        .background(GlassInk.well, in: coreShape(Radius.control))
-        .help(blocker ?? "")
-        .onAppear { if close != nil || big { typing = true } }
-        .onChange(of: model.page.focusRequest) { if header { typing = true } }
     }
 
     private func start() {
         let prompt = text
         let focus = self.focus ?? model.page.focus
         Task {
-            if await model.start(prompt, focus: focus, in: project) != nil {
+            if await model.start(prompt, focus: focus, in: project, picked: draft) != nil {
                 text = ""
+                // The picks were for that one; the next starts as Settings say.
+                draft = SessionDraft(preset: .stored(model.defaults))
                 // The header's repo focus was for this one AI Session; the next starts from the whole project again.
                 if self.focus == nil { model.page.focus = .project }
                 close?()
@@ -373,7 +403,7 @@ private struct FocusChip: View {
     }
 }
 
-/// Delete Branches…: names the count and the branches, from the Branches page or Pulse.
+/// Delete Branches…: names the count and the branches, and says what is lost: nothing, or which commits.
 private struct DeleteBranchesConfirm: View {
     let project: Project
     @Environment(ProjectsModel.self) private var model
@@ -381,21 +411,18 @@ private struct DeleteBranchesConfirm: View {
     @AppStorage(Prefs.staleDays) private var staleDays: Int
 
     var body: some View {
-        let picked = StaleBranch.all(
-            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays)
-        )
-        .filter { model.page.picked.contains($0.id) }
-        let names = Dictionary(grouping: picked, by: \.repo).sorted { $0.key < $1.key }
-            .map { "\($0.key): \($0.value.map(\.name).joined(separator: ", "))" }.joined(separator: "; ")
+        let stale = StaleBranch.all(
+            model.repoFacts[project.id], project: project, now: .now, after: Prefs.clampedStale(staleDays))
+        let picked = BranchItem.all(model.repoFacts[project.id], project: project, stale: stale, gone: model.page.gone)
+            .filter { $0.deletable && model.page.picked.contains($0.id) }
         Color.clear.coreConfirm(
             picked.count == 1 ? "Delete 1 Branch?" : "Delete \(picked.count) Branches?",
             isPresented: Bindable(model).page.confirmingDelete,
-            message: "They go from GitHub: \(names). No AI Session uses them, and this can't be undone.",
+            message: "\(BranchItem.loss(picked)) They go from GitHub: \(BranchItem.names(picked)). "
+                + "Undo brings each back at its last commit.",
             confirmTitle: picked.count == 1 ? "Delete Branch" : "Delete Branches", destructive: true
         ) {
-            let names = picked.map { BranchName(repo: $0.repo, name: $0.name) }
-            let pulse = model.page.pulseDelete
-            Task { await model.deleteBranches(names, in: project, fromPulse: pulse) }
+            Task { await model.deleteBranches(picked.map { BranchName(repo: $0.repo, name: $0.name) }, in: project) }
         }
     }
 }
@@ -411,6 +438,9 @@ private enum Rail {
 enum ProjectLayout {
     static let threeColumns: CGFloat = 1200
     static let twoColumns: CGFloat = 760
+    /// Below this the header's field and the Branches page's filters take a line of their own: side by side, a
+    /// third of a wide screen cut the title, the field and the branch names to stubs (2027-01-01 walk).
+    static let roomy: CGFloat = 1000
     /// The side column (Pulse, Repos) in three columns.
     static let side: CGFloat = 300
     /// The timeline row's height in three columns: two rows of tiles.

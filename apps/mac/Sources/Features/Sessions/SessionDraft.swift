@@ -14,6 +14,9 @@ struct SessionDraft {
     /// The images and files that go with the first prompt.
     var attachments: [Attachment] = []
     var project: String?
+    /// A branch or an open pull request of one of the project's repos to go on with; nil starts from each repo's
+    /// default branch, and the agent makes its own branches.
+    var start: StartFocus?
     /// The machine picked; "" is "any machine" (Core picks); nil follows Settings.
     var runner: String?
     var agent: String?
@@ -25,6 +28,19 @@ struct SessionDraft {
     var account: String?
     /// Settings → AI Sessions' defaults, used for each choice left open; empty changes nothing.
     var preset = SessionPreset()
+
+    /// What it starts on, while that repo is one of `project`'s: a pick made for another project doesn't count.
+    func start(in project: Project) -> StartFocus? {
+        start.flatMap { start in project.repoList.contains { $0.name == start.repo } ? start : nil }
+    }
+
+    /// Its first prompt went out with `attached`: the words, those files and the start go; the rest stays for the
+    /// next one.
+    mutating func sent(_ attached: [Attachment]) {
+        prompt = PromptDraft()
+        attachments.removeAll(where: attached.contains)
+        start = nil
+    }
 
     /// The project it starts in: the one picked, else the one worked in last, else the first.
     func project(in stores: CoreStores) -> Project? {
@@ -96,13 +112,19 @@ struct SessionDraft {
 
     /// The agents it can start with now, as Core would allow: ready on the machine and with a usable account in Core
     /// (`MachineFacts.agents`). The pinned machine's, else the union over the online machines (Core picks one that has
-    /// the agent); with none online, those of the machine shown (a start is refused until one connects).
+    /// the agent); with none online, those of the machine shown (a start is refused until one connects). An agent
+    /// several machines have is the one that names its modes and models: with "Any machine" the first machine's
+    /// entry won, and when that one listed none the mode and model pickers were gone (2027-01-01 walk).
     func agents(in stores: CoreStores) -> [Components.Schemas.AgentInfo] {
         let accounts = stores.logins.records.map(LoginAccount.init)
         func ready(_ machines: [Runner]) -> [Components.Schemas.AgentInfo] {
+            let all = machines.flatMap { MachineFacts.agents($0, accounts: accounts).filter(\.ready) }
+            let says = { (agent: Components.Schemas.AgentInfo) in (agent.modes ?? []).count + (agent.models ?? []).count
+            }
             var seen = Set<String>()
-            return machines.flatMap { MachineFacts.agents($0, accounts: accounts).filter(\.ready) }
-                .filter { seen.insert($0.id).inserted }
+            return all.filter { seen.insert($0.id).inserted }.map { first in
+                all.filter { $0.id == first.id }.max { says($0) < says($1) } ?? first
+            }
         }
         let found = ready(pinned(in: stores).map { [$0] } ?? stores.runners.records.filter(\.online))
         return found.isEmpty ? ready(runner(in: stores).map { [$0] } ?? []) : found
@@ -148,20 +170,21 @@ extension Operations.CreateSession.Input.Body.JsonPayload {
         return body
     }
 
-    /// A failed session's last message, for a new one with its project, agent and machine, started as Settings
-    /// say. Nobody typed it here, and what was pasted into it is marked only in the failed session: all of it is
-    /// sent as marked.
-    @MainActor static func again(_ session: Session, _ text: String, defaults: UserDefaults, in stores: CoreStores)
-        -> Self
-    {
-        Self(
-            projectId: session.projectId, agent: session.agent, prompt: text,
-            pasted: PastedText.foreign(text).ranges(in: text), typed: false, runnerId: session.runnerId
+    /// A session's message, for a new one in its project, started as Settings say: with its own agent on its own
+    /// machine, unless another `agent` or `runner` is named. Nobody typed it here, and what was pasted into it is
+    /// marked only in the session it comes from: all of it is sent as marked.
+    @MainActor static func again(
+        _ session: Session, _ text: String, agent: String? = nil, runner: String? = nil, defaults: UserDefaults,
+        in stores: CoreStores
+    ) -> Self {
+        let (agent, runner) = (agent ?? session.agent, runner ?? session.runnerId)
+        return Self(
+            projectId: session.projectId, agent: agent, prompt: text,
+            pasted: PastedText.foreign(text).ranges(in: text), typed: false, runnerId: runner
         )
         .withSettings(defaults)
         .withDefaults(
-            of: SessionDraft(
-                project: session.projectId, runner: session.runnerId, agent: session.agent, preset: .stored(defaults)),
+            of: SessionDraft(project: session.projectId, runner: runner, agent: agent, preset: .stored(defaults)),
             in: stores)
     }
 }

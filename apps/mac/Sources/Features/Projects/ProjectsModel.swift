@@ -40,6 +40,8 @@ final class ProjectsModel {
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Opens an AI Session in its own window.
     @ObservationIgnored var openSession: (String) -> Void = { _ in }
+    /// Opens a session with its changes beside it.
+    @ObservationIgnored var reviewSession: (String) -> Void = { _ in }
     /// The shell's last New Project request this screen answered.
     @ObservationIgnored private var answeredNewProject = 0
 
@@ -190,10 +192,15 @@ final class ProjectsModel {
     }
 
     private func loadBranches(of fullName: String) async {
+        let list = await branches(of: fullName)
+        draft?.keep(list, of: fullName)
+    }
+
+    /// A GitHub repo's branches ("owner/name"), or why they can't be listed.
+    func branches(of fullName: String) async -> NewProjectDraft.BranchList {
         let parts = fullName.split(separator: "/", maxSplits: 1).map(String.init)
         guard parts.count == 2, let core = connection() else {
-            draft?.keep(.failed("Connect to your Core to pick a branch."), of: fullName)
-            return
+            return .failed("Connect to your Core to pick a branch.")
         }
         let list: NewProjectDraft.BranchList
         do {
@@ -208,7 +215,7 @@ final class ProjectsModel {
         } catch {
             list = .failed("Unable to load the branches. Check that your Core is running.")
         }
-        draft?.keep(list, of: fullName)
+        return list
     }
 
     /// Creates the project, then opens it.

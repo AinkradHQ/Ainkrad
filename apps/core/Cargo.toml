@@ -41,6 +41,8 @@ percent-encoding = "2"
 rayon = "1"
 # Reading an agent's refusal for a usage limit (login_switch.rs).
 regex = "1"
+# The GitHub App's RS256 JWT (github/app_token/mint.rs).
+ring = "0.17"
 # Lore: snippets are cut on grapheme boundaries.
 unicode-segmentation = "1"
 serde = { version = "1", features = ["derive"] }

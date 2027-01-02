@@ -21,6 +21,13 @@ final class ThisMacModel {
         self.setup = setup
     }
 
+    /// The line under this Mac's name. As a machine it goes by its host name, which Machines and AI Sessions show
+    /// (2027-01-01 walk), so a different one is said here.
+    static func line(name: String, machine: String?) -> String {
+        guard let machine, machine != name else { return "This Mac, as Machines and Devices show it" }
+        return "Shown as “\(machine)” in Machines and AI Sessions"
+    }
+
     func load() async {
         guard let core = context.core, let me = try? await core.call({ try await $0.getMe().ok.body.json }) else {
             return

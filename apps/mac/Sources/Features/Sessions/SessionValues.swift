@@ -6,6 +6,9 @@ import Foundation
 enum SidePanel: String, CaseIterable, Sendable {
     case changes, plan, files, terminal, usage
 
+    /// The tab the side panel opens on: never the terminal, so looking starts no shell.
+    static func opening(planWaits: Bool) -> SidePanel { planWaits ? .plan : .changes }
+
     var title: String {
         switch self {
         case .changes: "Changes"
@@ -65,11 +68,30 @@ extension Session {
     func usageLine(cost withCost: Bool) -> String? {
         let tokens = usage.input + usage.output
         guard tokens > 0 else { return nil }
-        let count =
-            tokens >= 1000
-            ? "\((Double(tokens) / 1000).formatted(.number.precision(.fractionLength(1))))k" : "\(tokens)"
+        let count = Self.count(tokens)
         let cost = withCost ? usage.costUsd.map { " · " + $0.formatted(.currency(code: "USD")) } ?? "" : ""
         return "\(count) tokens\(cost)"
+    }
+
+    /// The Usage tab's one count, the same a row says, and a sentence on what it is made of; nil before a turn ended.
+    /// Three raw counts meant little to a person (2027-01-01 walk).
+    var tokenWords: (total: String, note: String)? {
+        guard usage.input + usage.output > 0 else { return nil }
+        let cached = usage.cached ?? 0
+        let note =
+            cached > 0
+            ? "Plus \(Self.count(cached)) through the prompt cache, mostly re-read at a lower price."
+            : "\(Self.count(usage.input)) read, \(Self.count(usage.output)) written."
+        return (Self.count(usage.input + usage.output), note)
+    }
+
+    /// "63", "18.1k", "2.2M".
+    private static func count(_ tokens: Int) -> String {
+        guard tokens >= 1000 else { return "\(tokens)" }
+        // From here "k" would round up to "1,000.0k".
+        let million = tokens >= 999_950
+        let value = Double(tokens) / (million ? 1_000_000 : 1000)
+        return value.formatted(.number.precision(.fractionLength(1))) + (million ? "M" : "k")
     }
 
     /// Core takes a new message now: it waits for one, or was interrupted.
@@ -102,11 +124,14 @@ extension Session {
 }
 
 extension CoreStores {
-    /// How many more sessions a machine can run now, like "2 of 4 free"; nil when it hasn't said how many it runs.
-    func slots(of runner: Runner) -> String? {
-        guard let total = runner.slots, total > 0 else { return nil }
+    /// How many more sessions these machines can run now, like "2 of 4 free"; nil when none has said how many it
+    /// runs.
+    func slots(of runners: [Runner]) -> String? {
+        let total = runners.compactMap(\.slots).reduce(0, +)
+        guard total > 0 else { return nil }
         // A Ready session gives its slot up when another needs it: only running ones count.
-        let busy = sessions.records.filter { $0.runnerId == runner.id && $0.state.isBusy }.count
+        let ids = Set(runners.map(\.id))
+        let busy = sessions.records.filter { ids.contains($0.runnerId) && $0.state.isBusy }.count
         return busy >= total ? "all \(total) busy, it waits" : "\(total - busy) of \(total) free"
     }
 
@@ -114,6 +139,12 @@ extension CoreStores {
     /// would have charged, so it isn't shown as money spent (2026-12-25 walk).
     func onPlan(_ session: Session) -> Bool {
         session.loginId.flatMap { logins[$0] }?.kind == .subscription
+    }
+
+    /// The modes a session's agent offers: from the session once it has said, else from its machine.
+    func modes(of session: Session, _ timeline: SessionTimeline?) -> [MenuChoice] {
+        timeline?.setting("mode")?.options.map { MenuChoice(id: $0.value, name: $0.name, note: $0.description) }
+            ?? (agentInfo(session)?.modes ?? []).map { MenuChoice(id: $0.id, name: $0.name) }
     }
 
     /// What the session's machine says about its agent: its name, modes and models.

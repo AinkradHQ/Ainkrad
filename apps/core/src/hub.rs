@@ -234,8 +234,8 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     if send(&mut socket, &welcome).await.is_ok()
         && send_all(&mut socket, &ends).await
         && send_all(&mut socket, &closes).await
-        && send_starts(&mut socket, &device.id).await
     {
+        send_starts(device.id.clone());
         why = relay(&mut socket, &mut frames, &hub, &device.id).await;
     }
     let _ = socket.send(Message::Close(None)).await;
@@ -251,16 +251,14 @@ pub async fn serve(mut socket: WebSocket, device: Device) {
     }
 }
 
-/// Sends the starts the machine missed while it was away; `false` if the link broke.
-async fn send_starts(socket: &mut WebSocket, runner: &str) -> bool {
-    let starts = match crate::sessions::pending_starts(runner).await {
-        Ok(starts) => starts,
-        Err(error) => {
-            tracing::error!(%runner, %error, "couldn't read the machine's pending starts");
-            return true;
+/// Sends the starts the machine missed while it was away. Off the link's own loop: building one
+/// can wait on GitHub, and a machine that hears no ping meanwhile drops the link.
+fn send_starts(runner: String) {
+    laravel::task::spawn(async move {
+        if let Err(error) = crate::sessions::send_pending_starts(&runner).await {
+            tracing::error!(%runner, %error, "couldn't send the machine its pending starts");
         }
-    };
-    send_all(socket, &starts).await
+    });
 }
 
 async fn send_all(socket: &mut WebSocket, frames: &[Down]) -> bool {
@@ -418,6 +416,16 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             Ok(None) => Ok(()),
             Err(error) => Err(error),
         },
+        // Minting asks GitHub: not on the link's own loop, which carries the pings.
+        Up::SessionGitHub { session_id } => {
+            let runner = runner.to_owned();
+            laravel::task::spawn(async move {
+                if let Err(error) = crate::github::refresh(&runner, session_id.as_str()).await {
+                    tracing::warn!(%runner, %error, "couldn't send a session a new GitHub token");
+                }
+            });
+            Ok(())
+        }
         Up::TermExit(exit) => crate::terminals::exited(runner, exit).await,
         Up::TermOpened(opened) => crate::terminals::opened(runner, opened).await,
         Up::TermConnected(connected) => crate::hosts::logged_in(runner, connected).await,
@@ -425,7 +433,11 @@ async fn take(up: Up, hub: &Hub, runner: &str) -> Option<ainkrad_protocol::link:
             crate::terminals::relay_frame(hub, runner, frame).await
         }
         Up::RunnerUpdate(update) => update_state(runner, update).await,
-        Up::Pong | Up::Unknown => Ok(()),
+        Up::Pong {
+            free_memory_mb: Some(free),
+            low_memory,
+        } => presence::memory(runner, free, low_memory.unwrap_or(false)).await,
+        Up::Pong { .. } | Up::Unknown => Ok(()),
     };
     if let Err(error) = result {
         tracing::error!(%runner, %error, "couldn't apply a frame from the machine");

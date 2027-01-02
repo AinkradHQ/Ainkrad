@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use ainkrad_protocol::api::{SessionState, Update};
 use ainkrad_protocol::ids::{LoginId, SessionId};
-use ainkrad_protocol::link::{Down, Login, SessionStart, Up};
+use ainkrad_protocol::link::{Down, GitHub, Login, SessionStart, Up};
 use ainkrad_redact::Redactor;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, mpsc};
@@ -35,6 +35,7 @@ use crate::workspace::Workspace;
 mod heard;
 mod open;
 mod readonly;
+mod rest;
 mod slots;
 mod turn;
 
@@ -61,8 +62,12 @@ enum Command {
     Answer {
         ask_id: String,
         option_id: String,
+        /// The kind of the person's own rule that answered it.
+        rule: Option<String>,
     },
     Cancel,
+    /// A new GitHub token was written: hide it in the session's rows and logs.
+    GitHub(GitHub),
     Mode(String),
     Config {
         id: String,
@@ -116,7 +121,9 @@ impl Sessions {
             park: Notify::new(),
             said: Mutex::new(HashMap::new()),
             told: Mutex::new(HashMap::new()),
+            asked: Mutex::new(HashMap::new()),
         });
+        tokio::spawn(slots::keep_github_fresh(Arc::downgrade(&shared)));
         let mut live = HashMap::new();
         for (id, meta) in restored {
             let (commands, receiver) = mpsc::unbounded_channel();
@@ -164,7 +171,15 @@ impl Sessions {
                 session_id,
                 ask_id,
                 option_id,
-            } => self.send(&session_id, Command::Answer { ask_id, option_id }),
+                rule,
+            } => self.send(
+                &session_id,
+                Command::Answer {
+                    ask_id,
+                    option_id,
+                    rule,
+                },
+            ),
             Down::SessionCancel { session_id } => self.send(&session_id, Command::Cancel),
             Down::SessionTell { session_id, text } => {
                 self.shared.tell(session_id.as_str(), text);
@@ -174,6 +189,18 @@ impl Sessions {
                 login,
                 note,
             } => self.send(&session_id, Command::Login { login, note }),
+            // Written here, not by the session's task, which may be parked or waiting for a slot.
+            Down::SessionGitHub { session_id, github } => {
+                self.shared.answered_github(Some(&session_id));
+                if self.live.contains_key(&session_id) {
+                    let folder = crate::github::folder(&self.shared.dir, session_id.as_str());
+                    if let Err(error) = crate::github::apply(&folder, Some(&github), false) {
+                        let session = session_id.as_str();
+                        tracing::warn!(%session, %error, "couldn't write the new GitHub token");
+                    }
+                    self.send(&session_id, Command::GitHub(github));
+                }
+            }
             Down::SessionMode { session_id, mode } => self.send(&session_id, Command::Mode(mode)),
             Down::SessionConfig {
                 session_id,
@@ -194,7 +221,10 @@ impl Sessions {
                 self.shared.outbox.end(&session_id);
                 self.shared.forget(session_id.as_str());
             }
-            Down::Welcome { ack, .. } => self.shared.outbox.welcome(&ack),
+            Down::Welcome { ack, .. } => {
+                self.shared.answered_github(None);
+                self.shared.outbox.welcome(&ack);
+            }
             Down::Ack(ack) => self.shared.outbox.ack(&ack),
             Down::SessionDiff {
                 req,
@@ -283,9 +313,6 @@ impl Sessions {
     }
 }
 
-/// How long a Ready session keeps its agent running before it stops it.
-const IDLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 /// Why a session stops early.
 enum Stop {
     /// Core ended it.
@@ -332,10 +359,18 @@ struct Session {
     written: Option<crate::logins::Written>,
     /// The account to run on from the next turn.
     switch: Option<Login>,
+    /// The agent's words in the turn that runs, while words are all it gave: `None` once it used a
+    /// tool, and between turns.
+    said: Option<String>,
     /// The notes tools' token file, removed when the agent goes.
     notes: Option<crate::mcp::TokenFile>,
     /// What the Brain tells the agent, until its next prompt carries it: once per agent session.
     brief: Option<String>,
+    /// Work the agent left running beyond a turn, by the ids its adapter gives it: a command in
+    /// the background, a turn it started itself. While there is any, the session works.
+    background: HashSet<String>,
+    /// The end of the agent's latest message: what it asks of the person is read from it.
+    words: String,
 }
 
 /// What a session waits on.
@@ -384,7 +419,10 @@ impl Session {
                 blocks.insert(0, json!({ "type": "text", "text": brief }));
             }
             let prompt = json!({ "sessionId": self.meta.acp_id, "prompt": blocks });
-            let result = match self.call("session/prompt", prompt).await {
+            self.said = Some(String::new());
+            self.words.clear();
+            let answered = self.call("session/prompt", prompt).await;
+            let result = match answered.and_then(|result| self.refused_in_words(result)) {
                 Ok(result) => result,
                 // A usage limit or a rejected login: Core may move the session to another account.
                 Err(Stop::Refused { error, login }) => {
@@ -401,6 +439,8 @@ impl Session {
                         usage: None,
                         error,
                         login_id: login,
+                        busy: false,
+                        needs: None,
                     });
                     self.set_state(SessionState::Waiting);
                     continue;
@@ -418,44 +458,7 @@ impl Session {
                 .cloned();
             // A request the agent left open is dead once its turn is over.
             self.asks.clear();
-            self.emit(Update::TurnEnd {
-                stop_reason,
-                usage,
-                error: None,
-                login_id: None,
-            });
-            self.branches().await;
-            self.set_state(SessionState::Waiting);
-        }
-    }
-
-    /// Between turns: waits for the next prompt, still taking what the agent sends. Gives its slot
-    /// up when another session waits for one, or after `IDLE`: each idle agent held 100+ MB, and a
-    /// small machine swapped (2026-12-25 walk). The next prompt resumes it.
-    async fn idle(&mut self) -> Result<Turn, Stop> {
-        let deadline = tokio::time::Instant::now() + IDLE;
-        loop {
-            if let Some(login) = self.switch.take() {
-                return Err(Stop::Switch(login, VecDeque::new()));
-            }
-            let shared = Arc::clone(&self.shared);
-            let heard = tokio::select! {
-                heard = self.hear() => heard,
-                () = shared.park.notified() => {
-                    if shared.take_request() {
-                        return Err(Stop::Parked);
-                    }
-                    continue;
-                }
-                () = tokio::time::sleep_until(deadline) => return Err(Stop::Parked),
-            };
-            match heard {
-                Heard::Core(None) => return Err(Stop::Ended),
-                Heard::Core(Some(Command::Prompt(turn))) => return Ok(turn),
-                Heard::Core(Some(command)) => self.command(command).await,
-                Heard::Agent(None) => return Err(Stop::Failed("The agent stopped.".into())),
-                Heard::Agent(Some(msg)) => self.take_from_agent(msg).await,
-            }
+            self.turn_ended(stop_reason, usage).await;
         }
     }
 

@@ -117,12 +117,14 @@ pub(crate) async fn pick_runner(
         Level::Watch => Some(pick_runner_before(hub, asked, agent, project).await),
         Level::Suggest | Level::Act => None,
     };
+    let overrode = machine::overrode(&facts);
     let waits = decisions::record(Made {
         kind: &machine::KIND,
         subject: Some(session),
         level,
         decider,
         pick: machine::pick(&facts),
+        check: overrode.then_some(false),
         can_wait: true,
         facts: &facts,
         ranking: &ranking,
@@ -130,6 +132,9 @@ pub(crate) async fn pick_runner(
             .map(|picked| Before::of(picked.as_ref().map(|runner| Some(runner.id.as_str())))),
     })
     .await;
+    if overrode && let Err(error) = trust::review(&machine::KIND).await {
+        tracing::error!(%error, "couldn't review the machine kind after the person's own choice");
+    }
     let runner = match before {
         Some(picked) => picked,
         None => (runners
@@ -141,6 +146,7 @@ pub(crate) async fn pick_runner(
 }
 
 /// The pick as it was before decisions: what the kind is compared with while it is in shadow.
+/// It is also what happens while the kind only watches, so it knows the project's tools too.
 async fn pick_runner_before(
     hub: &Hub,
     asked: Option<String>,
@@ -197,18 +203,18 @@ async fn pick_runner_before(
         .filter(Session::runner_id.is_in(&ids) & Session::state.is_in(State::BUSY))
         .get()
         .await?;
-    let ran: Vec<String> = db::table("sessions")
-        .filter(db::col("runner_id").is_in(&ids) & db::col("project_id").eq(project))
-        .pluck("runner_id")
-        .await?;
+    let ran = machine::ran(&ids, project).await?;
     let free = |runner: &Device| {
         let held = busy.iter().filter(|s| s.runner_id == runner.id).count();
         i64::from(runner.slots.unwrap_or(1)) - i64::try_from(held).unwrap_or(i64::MAX)
     };
     let knows = |runner: &Device| ran.contains(&runner.id);
+    let needs = machine::needs(project).await?;
+    let equipped = |runner: &Device| machine::lacks(runner, &needs).is_empty();
+    let has_memory = |runner: &Device| runner.low_memory != Some(true);
     fit.sort_by(|a, b| {
-        (free(b), knows(b))
-            .cmp(&(free(a), knows(a)))
+        (equipped(b), has_memory(b), free(b), knows(b))
+            .cmp(&(equipped(a), has_memory(a), free(a), knows(a)))
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(fit.swap_remove(0))

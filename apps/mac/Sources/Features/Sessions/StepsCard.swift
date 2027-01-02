@@ -8,8 +8,9 @@ private let symbolColumn: CGFloat = 16
 private let diffHeight: CGFloat = 240
 private let outputHeight: CGFloat = 200
 
-/// A run of steps in one card: "Worked for 1 min 3 s" over a row per step (icon, title, a quiet detail, how it went).
-/// A row with something to show (its edits, its command and output) opens in place.
+/// A run of steps in one card, a row per step (icon, sentence, a quiet detail, how it went). A finished run folds to
+/// one line that says what it did, with its failed steps still in sight. A row with something to show (its edits,
+/// what it ran and the output) opens in place.
 struct StepsCard: View {
     let rows: [ThreadBlock.Work]
     let span: ClosedRange<Date>
@@ -21,8 +22,11 @@ struct StepsCard: View {
     let waitingForYou: Bool
     @State private var open: Set<String> = []
     @State private var showsAll = false
+    /// You opened the finished run.
+    @State private var unfolded = false
 
     private var steps: [SessionTimeline.Step] { rows.compactMap(\.step) }
+    private var finished: Bool { !live && !waitingForYou }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -34,7 +38,10 @@ struct StepsCard: View {
                     return (step, ask)
                 }, uniquingKeysWith: { _, last in last })
             let stepIDs = Set(steps.map(\.id))
-            let first = showsAll ? 0 : ThreadBlock.firstShown(rows)
+            let folded = finished && !unfolded
+            let failed = ThreadBlock.failed(rows)
+            // A finished run opens whole; only the one still at work keeps to its last steps.
+            let first = showsAll || finished ? 0 : ThreadBlock.firstShown(rows)
             if first > 0 {
                 let hidden = rows[..<first].count { $0.step != nil }
                 Button("Show \(hidden) earlier \(hidden == 1 ? "step" : "steps")") {
@@ -48,13 +55,15 @@ struct StepsCard: View {
                 switch row {
                 case .ask(let ask) where ask.stepID.map(stepIDs.contains) == true: EmptyView()
                 case .thought: EmptyView()
+                case .ask where folded: EmptyView()
+                case .step(let step) where folded && !failed.contains(step.id): EmptyView()
                 // The step it asks about is in the ask box below, command and all: not here a second time.
                 case .step(let step)
                 where waitingForYou && step.status == .pending && step.id == steps.last?.id && answers[step.id] == nil:
                     EmptyView()
                 case .step(let step):
                     StepRow(
-                        step: step, answer: answers[step.id], thought: thought(before: index),
+                        step: step, answer: answers[step.id], thought: thought(before: index), live: live,
                         open: open.contains(step.id)
                     ) {
                         withAnimation(Motion.out(Motion.ui)) {
@@ -71,33 +80,55 @@ struct StepsCard: View {
     }
 
     @ViewBuilder private var heading: some View {
-        let diffs = steps.flatMap(\.diffs)
-        HStack(spacing: Space.s2) {
-            if waitingForYou {
-                Text("Waiting for you")
-            } else if live {
-                CoreTicking { now in
-                    Text("Working for \(CoreFormat.span(worked(until: now)))")
-                }
-            } else {
-                let count = steps.count == 1 ? "1 step" : "\(steps.count) steps"
+        if finished {
+            Button {
+                unfolded.toggle()
+            } label: {
+                let line = StepText.folded(rows)
                 let seconds = worked(until: span.upperBound)
-                Text(
-                    seconds < 1
-                        ? count
-                        : "Worked for \(CoreFormat.span(seconds))" + (steps.count > 1 ? " · \(count)" : ""))
+                HStack(spacing: Space.s2) {
+                    CoreDisclosureChevron(open: unfolded).frame(width: symbolColumn)
+                    Text(line.summary).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                        .lineLimit(1)
+                    // On their own, so a narrow window cuts the sentence and not these.
+                    ForEach(line.notes, id: \.self) { Text($0).lineLimit(1).fixedSize() }
+                    Spacer(minLength: Space.s2)
+                    edited
+                    if seconds >= 1 { Text(CoreFormat.span(seconds)).lineLimit(1).fixedSize() }
+                }
+                .contentShape(Rectangle())
             }
-            Spacer(minLength: Space.s2)
-            if !diffs.isEmpty {
-                let total = StepText.counts(diffs)
-                // Every edit counts, so a file edited twice counts twice: more than Changes, which shows where the
-                // files ended up (+80 here vs +60 there, 2026-12-25 walk).
-                CoreDiffCounts(added: total.added, removed: total.removed)
-                    .help("Lines these steps edited, each edit counted. Changes shows the files as they are now.")
+            .buttonStyle(CoreQuietPressStyle())
+            .help(unfolded ? "Fold the steps" : "Show the steps")
+            .coreFont(size: MacTextSize.detail, weight: .medium)
+            .foregroundStyle(GlassInk.tertiary)
+        } else {
+            HStack(spacing: Space.s2) {
+                if waitingForYou {
+                    Text("Waiting for you")
+                } else {
+                    CoreTicking { now in
+                        Text("Working for \(CoreFormat.span(worked(until: now)))")
+                    }
+                }
+                Spacer(minLength: Space.s2)
+                edited
             }
+            .coreFont(size: MacTextSize.detail, weight: .medium)
+            .foregroundStyle(GlassInk.tertiary)
         }
-        .coreFont(size: MacTextSize.detail, weight: .medium)
-        .foregroundStyle(GlassInk.tertiary)
+    }
+
+    @ViewBuilder private var edited: some View {
+        // An edit you declined, or one still waiting, changed no line.
+        let diffs = StepText.ran(rows).flatMap(\.diffs)
+        if !diffs.isEmpty {
+            let total = StepText.counts(diffs)
+            // Every edit counts, so a file edited twice counts twice: more than Changes, which shows where the
+            // files ended up (+80 here vs +60 there, 2026-12-25 walk).
+            CoreDiffCounts(added: total.added, removed: total.removed)
+                .help("Lines these steps edited, each edit counted. Changes shows the files as they are now.")
+        }
     }
 }
 
@@ -134,10 +165,10 @@ private struct AnsweredAskRow: View {
 }
 
 extension SessionTimeline.Ask {
-    /// The user allowed it; an answer without a kind counts as yes.
-    fileprivate var allowed: Bool { chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true }
-    /// What you said, as a step's row reads it.
-    fileprivate var answerLine: String { allowed ? "You allowed it" : "You declined" }
+    /// What you said, as a step's row reads it: then and there, or once and for all as a rule.
+    fileprivate var answerLine: String {
+        rule != nil ? "Allowed by your rule" : allowed ? "You allowed it" : "You declined"
+    }
 }
 
 private struct StepRow: View {
@@ -146,8 +177,12 @@ private struct StepRow: View {
     var answer: SessionTimeline.Ask?
     /// What it thought before it.
     var thought: String?
+    /// Whether its card is still at work.
+    let live: Bool
     let open: Bool
     let toggle: () -> Void
+
+    private var sentence: String { StepText.row(step, declined: answer?.allowed == false, live: live) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
@@ -155,8 +190,9 @@ private struct StepRow: View {
                 HStack(spacing: Space.s3) {
                     Image(systemName: StepText.symbol(step.kind)).coreFont(size: MacTextSize.detail)
                         .foregroundStyle(GlassInk.tertiary).frame(width: symbolColumn)
-                    Text(StepText.title(step)).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
-                        .lineLimit(1).truncationMode(.middle)
+                    // Opened, the sentence reads whole (#34: nothing cut in the middle).
+                    Text(sentence).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                        .lineLimit(open ? nil : 1).multilineTextAlignment(.leading)
                     Spacer(minLength: Space.s2)
                     if let detail = StepText.detail(step) {
                         Text(detail).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary).lineLimit(1)
@@ -167,7 +203,7 @@ private struct StepRow: View {
                     }
                     // Declined, "You declined" says it all: "Waiting" and then a red "Failed" beside it read as a fault.
                     if answer?.allowed != false {
-                        StepStatusView(status: step.status)
+                        StepStatusView(status: step.status, live: live)
                     }
                     if expandable {
                         CoreDisclosureChevron(open: open).foregroundStyle(GlassInk.tertiary)
@@ -177,16 +213,22 @@ private struct StepRow: View {
             }
             .buttonStyle(CoreQuietPressStyle())
             .disabled(!expandable)
-            .help(expandable ? (open ? "Hide the details" : "Show the details") : StepText.title(step))
+            .help(expandable ? (open ? "Hide the details" : "Show the details") : sentence)
             if open {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     if let thought {
                         Text(thought).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                             .textSelection(.enabled)
                     }
-                    if let command = step.command {
-                        Text("$ \(command)").coreFont(size: MacTextSize.meta, design: .monospaced)
-                            .foregroundStyle(GlassInk.secondary).textSelection(.enabled)
+                    if let raw = StepText.raw(step) {
+                        Text("What it ran").coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                        HStack(alignment: .top, spacing: Space.s2) {
+                            CoreDiffView(
+                                raw.components(separatedBy: .newlines).map { DiffLine(.kept, $0) },
+                                maxHeight: outputHeight, wraps: true)
+                            CoreIconButton(symbol: "doc.on.doc", label: "Copy the Command") { CoreClipboard.copy(raw) }
+                                .help("Copy what it ran")
+                        }
                     }
                     ForEach(Array(step.diffs.enumerated()), id: \.offset) { _, diff in
                         Text(diff.path).coreFont(size: MacTextSize.meta, weight: .medium)
@@ -204,6 +246,6 @@ private struct StepRow: View {
     }
 
     private var expandable: Bool {
-        thought != nil || step.command != nil || !step.diffs.isEmpty || StepText.output(step) != nil
+        thought != nil || StepText.raw(step) != nil || !step.diffs.isEmpty || StepText.output(step) != nil
     }
 }

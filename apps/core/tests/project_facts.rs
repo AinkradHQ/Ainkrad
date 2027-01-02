@@ -87,6 +87,8 @@ async fn session(project_id: &str, state: State, branch: &str) {
             repo: Some("api".into()),
             name: branch.into(),
             pr_url: None,
+            base: None,
+            checks: None,
         }]),
         base: "main".to_owned(),
         repos: Json(vec![SessionRepo {
@@ -94,6 +96,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             url: API.into(),
             base: "main".into(),
             current: None,
+            start: None,
         }]),
         focus: None,
         allow: Json(vec![]),
@@ -114,10 +117,81 @@ fn repository() -> serde_json::Value {
             "latest": { "nodes": [{ "oid": "abc123", "messageHeadline": "Fix the login", "committedDate": "2026-12-10T09:00:00Z" }] },
             "month": { "totalCount": 42 } } },
         "pullRequests": { "nodes": [{ "number": 7, "title": "Add facts", "url": "https://github.com/example/lanterna-api/pull/7",
-            "headRefName": "feat/facts", "isDraft": true, "createdAt": "2026-12-09T09:00:00Z", "author": { "login": "octo" } }] },
+            "headRefName": "feat/facts", "baseRefName": "main", "isDraft": true, "isCrossRepository": false,
+            "createdAt": "2026-12-09T09:00:00Z", "author": { "login": "octo" },
+            "commits": { "nodes": [{ "commit": { "committedDate": "2026-12-09T10:00:00Z", "statusCheckRollup": { "state": "FAILURE" } } }] } }] },
         "refs": { "nodes": [{ "name": "main", "target": { "committedDate": "2026-12-10T09:00:00Z" } },
             { "name": "feat/facts", "target": { "committedDate": "2026-12-09T09:00:00Z" } }] }
     } } })
+}
+
+/// The agent opened #7 itself with `gh`: after a turn Core finds it by the session's branch, ties it to
+/// the session with the branch it goes into, and keeps what its checks say beside it.
+#[laravel::test]
+async fn a_pull_request_the_agent_opened_joins_its_session_with_its_checks(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    session(&id, State::Waiting, "feat/facts").await;
+    let _http = client::fake()
+        .with(GRAPHQL, repository())
+        .with(STATS, weeks())
+        .prevent_stray_requests();
+    let sessions = async || app.get("/api/sessions").token(&token).await.json();
+    let session_id = sessions().await[0]["id"].as_str().unwrap().to_owned();
+
+    app::session_pulls::follow(&session_id, true).await.unwrap();
+
+    assert_eq!(
+        sessions().await[0]["branches"],
+        json!([{
+            "repo": "api", "name": "feat/facts", "base": "main",
+            "pr_url": "https://github.com/example/lanterna-api/pull/7",
+            "checks": { "state": "failed", "since": "2026-12-09T10:00:00Z" },
+        }])
+    );
+}
+
+/// A branch nobody asked to merge says how many commits exist only on it, so deleting it can say
+/// what is lost; one with a pull request, and the default branch, are not asked about.
+#[laravel::test]
+async fn a_branch_without_a_pull_request_says_how_many_commits_only_it_has(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    let mut github = repository();
+    let repo = &mut github["data"]["repository"];
+    repo["defaultBranchRef"]["name"] = json!("main");
+    (repo["refs"]["nodes"].as_array_mut().unwrap()).extend([
+        json!({ "name": "spike/graph-tiles", "target": { "committedDate": "2026-10-01T09:00:00Z" } }),
+        json!({ "name": "chore/old-notes", "target": { "committedDate": "2026-09-01T09:00:00Z" } }),
+    ]);
+    // The second question's answer: the oldest branch first. GitHub has no word on `b1`.
+    repo["b0"] = json!({ "compare": { "behindBy": 0 } });
+    let http = client::fake()
+        .with(GRAPHQL, github)
+        .with(STATS, weeks())
+        .prevent_stray_requests();
+
+    let facts = (app.get(format!("/api/projects/{id}/facts")).token(&token)).await;
+
+    assert_eq!(
+        facts.json()["repos"][0]["branches"],
+        json!([
+            { "name": "main", "last_commit_at": "2026-12-10T09:00:00Z", "in_session": false },
+            { "name": "feat/facts", "last_commit_at": "2026-12-09T09:00:00Z", "in_session": false },
+            { "name": "spike/graph-tiles", "last_commit_at": "2026-10-01T09:00:00Z", "in_session": false },
+            { "name": "chore/old-notes", "last_commit_at": "2026-09-01T09:00:00Z", "in_session": false, "ahead": 0 },
+        ])
+    );
+    http.assert_sent(|r| {
+        let asked = &r.data()["variables"];
+        asked["base"] == "main"
+            && asked["b0"] == "refs/heads/chore/old-notes"
+            && asked["b1"] == "refs/heads/spike/graph-tiles"
+            && asked["b2"].is_null()
+    });
+    assert_eq!(http.sent().len(), 3);
 }
 
 /// 14 weeks of counts, 1 to 14: the card gets the last 12.
@@ -150,7 +224,9 @@ async fn facts_come_from_github_once_per_ten_minutes(app: Application) {
           "commits_this_month": 42, "weekly_commits": [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], "pending": false,
           "last_commit": { "sha": "abc123", "message": "Fix the login", "at": "2026-12-10T09:00:00Z" },
           "open_pull_requests": [{ "number": 7, "title": "Add facts", "url": "https://github.com/example/lanterna-api/pull/7",
-            "branch": "feat/facts", "author": "octo", "created_at": "2026-12-09T09:00:00Z", "draft": true }],
+            "branch": "feat/facts", "author": "octo", "created_at": "2026-12-09T09:00:00Z", "draft": true,
+            // Where it goes, and what the checks say about its last commit.
+            "base": "main", "checks": { "state": "failed", "since": "2026-12-09T10:00:00Z" } }],
           // An ended session's branch is free; a live one's isn't.
           "branches": [{ "name": "main", "in_session": false }, { "name": "feat/facts", "in_session": true }] },
         { "repo": "docs", "fetch_state": "cant_fetch", "reason": "Facts come from GitHub repos only.", "branches": [] }
@@ -178,6 +254,59 @@ async fn facts_come_from_github_once_per_ten_minutes(app: Application) {
     app.travel(11.minutes());
     facts("").await.assert_ok();
     assert_eq!(http.sent().len(), 8);
+}
+
+/// The repo's languages say which tools its sessions need (Rust and Swift here); the person's
+/// own list takes their place until they give it up.
+#[laravel::test]
+async fn a_project_needs_what_its_repos_say_until_the_person_says_otherwise(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    let _http = client::fake()
+        .with(GRAPHQL, repository())
+        .with(STATS, weeks());
+    let shown = async || {
+        let project = app.get(format!("/api/projects/{id}")).token(&token).await;
+        let project = project.json();
+        (
+            project["needs"].clone(),
+            project["needs_read"].clone(),
+            project["needs_own"].clone(),
+        )
+    };
+    let edit = async |needs: serde_json::Value| {
+        app.patch(format!("/api/projects/{id}"))
+            .token(&token)
+            .json(json!({ "needs": needs }))
+            .await
+    };
+    assert_eq!(shown().await, (json!([]), json!([]), json!(false)));
+
+    // Read with the facts; the GitLab repo beside it says nothing.
+    (app.get(format!("/api/projects/{id}/facts"))
+        .token(&token)
+        .await)
+        .assert_ok();
+    let read = json!(["cargo", "swift"]);
+    assert_eq!(shown().await, (read.clone(), read.clone(), json!(false)));
+
+    edit(json!(["go", "docker"])).await.assert_ok();
+    assert_eq!(
+        shown().await,
+        (json!(["go", "docker"]), read.clone(), json!(true))
+    );
+    // Only tools machines look for.
+    edit(json!(["terraform"])).await.assert_status(422);
+    edit(json!(null)).await.assert_ok();
+    assert_eq!(shown().await, (read.clone(), read.clone(), json!(false)));
+    // The same from a client whose JSON leaves a null out.
+    edit(json!(["make"])).await.assert_ok();
+    (app.patch(format!("/api/projects/{id}")).token(&token))
+        .json(json!({ "needs_own": false }))
+        .await
+        .assert_ok();
+    assert_eq!(shown().await, (read.clone(), read, json!(false)));
 }
 
 #[laravel::test]
@@ -297,11 +426,14 @@ async fn same_numbered_merges_in_two_repos_both_survive_paging(app: Application)
         url: url.into(),
         base: "main".into(),
         current: None,
+        start: None,
     };
     let branch = |repo: &str| SessionBranch {
         repo: Some(repo.into()),
         name: "feat/x".into(),
         pr_url: None,
+        base: None,
+        checks: None,
     };
     create!(Session {
         id: String::from(SessionId::generate()),

@@ -47,6 +47,11 @@ enum ThreadBlock: Identifiable, Equatable {
         }
     }
 
+    /// The block that holds the history row `seq`: the last one that started at or before it.
+    static func index(holding seq: Int, in blocks: [ThreadBlock]) -> Int? {
+        blocks.lastIndex { $0.id <= seq }
+    }
+
     static func blocks(_ items: [SessionTimeline.Item]) -> [ThreadBlock] {
         var blocks: [ThreadBlock] = []
         // A thought waits to see what follows: before a step it joins that step's card (agents like OpenCode think
@@ -62,9 +67,20 @@ enum ThreadBlock: Identifiable, Equatable {
             release()
             blocks.append(block)
         }
+        // An answered plan is one folded line, "You sent the plan back": its step ("Approve Plan · Failed", in red)
+        // and the end of the turn it was sent back in ("You stopped it.") said a fault where the person only asked
+        // for a change (2027-01-01 walk).
+        let planned = Set(
+            items.compactMap { item -> String? in
+                guard case .ask(let ask) = item.content, !ask.isOpen, !(ask.plan ?? "").isEmpty else { return nil }
+                return ask.stepID
+            })
+        var sentBack = false
         for item in items {
             switch item.content {
-            case .user(let text): append(.you(id: item.id, text: text))
+            case .user(let text):
+                sentBack = false
+                append(.you(id: item.id, text: text))
             case .message(let message):
                 guard !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
                 append(.answer(id: item.id, text: message.text))
@@ -73,6 +89,7 @@ enum ThreadBlock: Identifiable, Equatable {
                 guard !text.isEmpty else { continue }
                 release()
                 held = (item, text)
+            case .step(let step) where planned.contains(step.id): continue
             case .step(let step):
                 if let thought = held {
                     held = nil
@@ -83,10 +100,13 @@ enum ThreadBlock: Identifiable, Equatable {
             // and the time it waited for you doesn't count as work.
             case .ask(let ask) where !ask.isOpen && !(ask.plan ?? "").isEmpty:
                 let approved = ask.chosen.map { $0.kind == .allowOnce || $0.kind == .allowAlways } ?? false
-                append(.plan(id: item.id, text: ask.plan ?? "", approved: approved, choice: ask.chosen?.name ?? ""))
+                sentBack = !approved
+                let choice = ask.chosen.map { PlanAnswer($0).title } ?? ""
+                append(.plan(id: item.id, text: ask.plan ?? "", approved: approved, choice: choice))
             case .ask(let ask) where !ask.isOpen:
                 add(.ask(ask), item, waited: item.updatedAt.timeIntervalSince(item.at), to: &blocks)
             case .ask: continue
+            case .turnEnd(let end) where sentBack && end.stopReason == .cancelled: sentBack = false
             case .turnEnd(let end):
                 if let note = note(for: end) { append(.note(id: item.id, note)) }
             case .state(let state, let error):
@@ -99,6 +119,34 @@ enum ThreadBlock: Identifiable, Equatable {
         }
         release()
         return blocks
+    }
+
+    /// The steps card still at work while its session is: the last block, thinking after it aside. A card with an
+    /// answer or your message after it is finished.
+    static func atWork(_ blocks: [ThreadBlock]) -> Int? {
+        for block in blocks.reversed() {
+            switch block {
+            case .thought: continue
+            case .steps(let id, _, _, _): return id
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    /// A card is live only while its session runs: one cut off mid-step (the machine restarted) is finished.
+    static func live(_ rows: [Work], atWork: Bool, running: Bool) -> Bool {
+        running && (atWork || rows.contains { $0.step?.status == .inProgress })
+    }
+
+    /// The steps that failed, which stay in sight when their run folds. One you declined is no fault.
+    static func failed(_ rows: [Work]) -> Set<String> {
+        let declined = Set(
+            rows.compactMap { row -> String? in
+                guard case .ask(let ask) = row, !ask.allowed else { return nil }
+                return ask.stepID
+            })
+        return Set(rows.compactMap(\.step).filter { $0.status == .failed }.map(\.id)).subtracting(declined)
     }
 
     /// The first row a steps card shows: a long run starts at its fourth-last step, with the thought before it.
@@ -114,13 +162,22 @@ enum ThreadBlock: Identifiable, Equatable {
         Int(item.updatedAt.timeIntervalSince(item.at).rounded())
     }
 
-    /// Adds a row to the steps card at the end, or starts one.
+    /// Adds a row to the steps card at the end, or starts one. An answer goes to the card that holds its step, even
+    /// with text in between: on its own it made a card with no step, and its declined step read as failed.
     private static func add(
         _ work: Work, _ item: SessionTimeline.Item, waited: TimeInterval, to blocks: inout [ThreadBlock]
     ) {
-        if case .steps(let id, let rows, let span, let before)? = blocks.last {
+        var home: Int?
+        if case .ask(let ask) = work, let step = ask.stepID {
+            home = blocks.lastIndex { block in
+                if case .steps(_, let rows, _, _) = block { rows.contains { $0.step?.id == step } } else { false }
+            }
+        }
+        if let index = home ?? blocks.indices.last,
+            case .steps(let id, let rows, let span, let before) = blocks[index]
+        {
             let end = max(span.upperBound, item.updatedAt)
-            blocks[blocks.count - 1] = .steps(
+            blocks[index] = .steps(
                 id: id, rows + [work], span: span.lowerBound...end, waited: before + waited)
         } else {
             blocks.append(.steps(id: item.id, [work], span: item.at...max(item.at, item.updatedAt), waited: waited))
@@ -152,4 +209,9 @@ enum ThreadBlock: Identifiable, Equatable {
         default: nil
         }
     }
+}
+
+extension SessionTimeline.Ask {
+    /// The user allowed it; an answer without a kind counts as yes.
+    var allowed: Bool { chosen?.kind.map { $0.rawValue.hasPrefix("allow") } ?? true }
 }

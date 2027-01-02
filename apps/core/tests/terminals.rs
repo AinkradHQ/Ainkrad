@@ -184,6 +184,10 @@ async fn a_terminal_that_cant_start_ends_as_failed_not_running(app: Application)
     let created = app.post("/api/terminals").token(&token).json(body).await;
     created.assert_status(201);
     let id = created.json()["id"].as_str().unwrap().to_owned();
+    // A session's terminal keeps the session's title: its shell's raw path never shows over it.
+    let row = app::models::Terminal::find(&id).await.unwrap().unwrap();
+    assert!(row.renamed);
+    assert_eq!(row.title, session["title"].as_str().unwrap());
     until("it ended", async || {
         terminal(&app, &token, &id).await["state"] == "ended"
     })
@@ -194,4 +198,23 @@ async fn a_terminal_that_cant_start_ends_as_failed_not_running(app: Application)
         ended["error"].as_str().unwrap().contains("no folder"),
         "{ended}"
     );
+    // It follows the session's title, until a person renames the terminal.
+    let session_url = format!("/api/sessions/{}", session["id"].as_str().unwrap());
+    app.patch(&session_url)
+        .token(&token)
+        .json(json!({ "title": "CI hang" }))
+        .await
+        .assert_ok();
+    assert_eq!(terminal(&app, &token, &id).await["title"], "CI hang");
+    app.patch(format!("/api/terminals/{id}"))
+        .token(&token)
+        .json(json!({ "title": "Mine" }))
+        .await
+        .assert_ok();
+    app.patch(&session_url)
+        .token(&token)
+        .json(json!({ "title": "Later" }))
+        .await
+        .assert_ok();
+    assert_eq!(terminal(&app, &token, &id).await["title"], "Mine");
 }

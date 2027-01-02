@@ -76,6 +76,10 @@ struct MemoriesIsland: View {
                 line:
                     "Type a rule above, or write “remember: …” in an AI Session. Every session after that is told it before your first prompt.",
                 framed: false)
+        } else if model.place == nil {
+            CoreStateCard(
+                symbol: "book", title: "Nothing saved for every project",
+                line: "Add a rule every AI Session should follow, in any project.", framed: false)
         } else {
             CoreStateCard(
                 symbol: "book", title: "Nothing saved for \(place)",
@@ -87,15 +91,20 @@ struct MemoriesIsland: View {
     private var place: String { model.place == nil ? "every project" : model.placeName }
 }
 
-/// "Add a rule for Harbor app ⏎ | Advanced…": Return saves it at once; Advanced opens the sheet.
+/// "Add a rule for Harbor app | Add | Advanced…": Return or Add saves it at once; Advanced opens the sheet.
 private struct AddRow: View {
     @Environment(BrainModel.self) private var model
     var body: some View {
         @Bindable var model = model
         HStack(alignment: .top, spacing: Space.s2) {
-            CoreTextField("", placeholder: prompt, text: $model.quick, suffix: "⏎")
+            CoreTextField("", placeholder: prompt, text: $model.quick)
                 .onSubmit { model.quickAdd() }
                 .accessibilityLabel(prompt)
+            // A "⏎" drawn in the field looked like a button and wasn't one: the pointer and VoiceOver had no Save.
+            Button("Add") { model.quickAdd() }
+                .buttonStyle(CoreButtonStyle(.prominent, size: .large))
+                .disabled(model.quick.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .help("Save it as written (⏎)")
             Button("Advanced…") {
                 model.adding = MemoryDraft(body: model.quick, kind: model.kind ?? .rule, project: model.place)
                 model.quick = ""
@@ -229,18 +238,29 @@ private struct MemoryEditor: View {
 
     var body: some View {
         @Bindable var model = model
+        // A project's note has lines: Return starts one, and ⌘⏎ saves.
+        let note = model.editing.flatMap { model.stores.memories[$0] }?.note == true
         VStack(alignment: .leading, spacing: Space.s2) {
-            CoreTextField("", placeholder: "The memory, as one sentence", text: $model.draft)
-                .focused(by: $focused)
-                .onSubmit { model.saveEdit() }
+            if note {
+                CoreTextArea(nil, placeholder: "How this project works", text: $model.draft)
+            } else {
+                CoreTextField("", placeholder: "The memory, as one sentence", text: $model.draft)
+                    .focused(by: $focused)
+                    .onSubmit { model.saveEdit() }
+            }
             HStack(spacing: Space.s2) {
                 Text("Saved as a new version. The one before stays under History.")
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: Space.s2)
                 Button("Cancel") { model.editing = nil }
                     .buttonStyle(CoreButtonStyle(.secondary, size: .small)).environment(\.coreKeycap, "esc")
-                Button("Save") { model.saveEdit() }
-                    .buttonStyle(CoreButtonStyle(.prominent, size: .small)).environment(\.coreKeycap, "⏎")
+                if note {
+                    Button("Save") { model.saveEdit() }
+                        .buttonStyle(CoreButtonStyle(.prominent, size: .small)).coreShortcut(.command)
+                } else {
+                    Button("Save") { model.saveEdit() }
+                        .buttonStyle(CoreButtonStyle(.prominent, size: .small)).environment(\.coreKeycap, "⏎")
+                }
             }
         }
         .padding(Space.s2)
@@ -269,24 +289,27 @@ private struct MemoryDetail: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                 fact("Source", "\(BrainWords.source(of: memory)), \(BrainWords.day(memory.createdAt))")
                 if let source = memory.source {
-                    Button("Open Session") { model.openSession(source.sessionId) }
+                    Button("Open Session") { model.openSession(source.sessionId, Int(source.seq)) }
                         .buttonStyle(CoreButtonStyle(.plain, size: .small))
-                        .help("Open “\(source.sessionTitle)”")
+                        .help("Open “\(source.sessionTitle)” at the line it came from")
                 }
             }
             fact("Use", use)
-            HStack(alignment: .top, spacing: Space.s3) {
-                CoreSelect(
-                    "Kind", selection: Binding(get: { memory.kind }, set: { model.setKind($0, of: memory) }),
-                    options: BrainWords.kinds
-                )
-                .frame(width: BrainLayout.select)
-                CoreSelect(
-                    "Applies to",
-                    selection: Binding(get: { memory.projectId }, set: { model.move(memory, to: $0) }),
-                    options: model.places
-                )
-                .frame(width: BrainLayout.select)
+            // A project's note is always its project's, and has no kind to pick.
+            if memory.note != true {
+                HStack(alignment: .top, spacing: Space.s3) {
+                    CoreSelect(
+                        "Kind", selection: Binding(get: { memory.kind }, set: { model.setKind($0, of: memory) }),
+                        options: BrainWords.kinds
+                    )
+                    .frame(width: BrainLayout.select)
+                    CoreSelect(
+                        "Applies to",
+                        selection: Binding(get: { memory.projectId }, set: { model.move(memory, to: $0) }),
+                        options: model.places
+                    )
+                    .frame(width: BrainLayout.select)
+                }
             }
             if let history = memory.history, !history.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s1) {
@@ -312,8 +335,10 @@ private struct MemoryDetail: View {
 
     private var use: String {
         let given = memory.lastGivenAt.map { "\(BrainWords.use(of: memory)), last on \(BrainWords.day($0))." }
-        return [given ?? "No AI Session was told it yet.", BrainWords.matched(memory), BrainWords.confirmed(memory)]
-            .compactMap(\.self).joined(separator: " ")
+        let matched = BrainWords.matched(memory)
+        // One a running session heard with a prompt was told, though no session started with it.
+        let none = matched == nil ? "No AI Session was told it yet." : nil
+        return [given ?? none, matched, BrainWords.confirmed(memory)].compactMap(\.self).joined(separator: " ")
     }
 
     private func fact(_ label: String, _ text: String) -> some View {

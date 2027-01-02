@@ -85,6 +85,8 @@ async fn session(project_id: &str, state: State, branch: &str) {
             repo: Some("api".into()),
             name: branch.into(),
             pr_url: None,
+            base: None,
+            checks: None,
         }]),
         base: "main".to_owned(),
         repos: Json(vec![SessionRepo {
@@ -92,6 +94,7 @@ async fn session(project_id: &str, state: State, branch: &str) {
             url: API.into(),
             base: "main".into(),
             current: None,
+            start: None,
         }]),
         focus: None,
         allow: Json(vec![]),
@@ -218,6 +221,51 @@ async fn a_deleted_branch_is_made_again_at_its_last_commit(app: Application) {
             && r.data()["ref"] == "refs/heads/feat/old"
             && r.data()["sha"] == "4f2a9c1e"
     });
+}
+
+#[laravel::test]
+async fn an_empty_repo_gets_its_first_commit_and_one_with_commits_is_refused(app: Application) {
+    let (token, device) = owner(&app).await;
+    let (id, repo) = project(&app, &token).await;
+    let pushed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let has = std::sync::Arc::clone(&pushed);
+    let http = client::fake()
+        .with("lanterna-api/branches*", move |_: &Request| {
+            if has.load(std::sync::atomic::Ordering::SeqCst) {
+                json!([{ "name": "main" }])
+            } else {
+                json!([])
+            }
+        })
+        .with("lanterna-api/contents/README.md", 201)
+        .prevent_stray_requests();
+    let first = async || {
+        app.post(format!("/api/projects/{id}/repos/{repo}/first-commit"))
+            .token(&token)
+            .await
+    };
+
+    first()
+        .await
+        .assert_status(409)
+        .assert_see("Log in to GitHub first.");
+    log_in_to_github(&device).await;
+    first().await.assert_status(204);
+    http.assert_sent(|r: &Request| {
+        r.method() == "PUT"
+            && r.url() == "https://api.github.com/repos/example/lanterna-api/contents/README.md"
+            && r.data()["message"] == "Initial commit"
+            // "# lanterna-api\n"
+            && r.data()["content"] == "IyBsYW50ZXJuYS1hcGkK"
+    });
+
+    // With a branch there, nothing is written.
+    pushed.store(true, std::sync::atomic::Ordering::SeqCst);
+    first()
+        .await
+        .assert_status(409)
+        .assert_see("lanterna-api has commits already.");
+    http.assert_sent_count(3);
 }
 
 #[laravel::test]

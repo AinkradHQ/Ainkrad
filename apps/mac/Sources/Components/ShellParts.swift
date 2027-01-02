@@ -1,6 +1,22 @@
 import AinkradUI
 import SwiftUI
 
+/// One thing the shell lists by name: an open question, a running AI Session or a project.
+struct ShellItem: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    /// The quiet second line: "Harbor · claude · studio".
+    let detail: String
+    /// The id of a permission request that can be answered where it is listed (the bell's Deny and Allow once): the
+    /// answer goes to the request that was shown. A question, a plan, a blocked or failed session and failed checks
+    /// are opened instead.
+    var request: String?
+    var answerable: Bool { request != nil }
+    /// A decision that waits for the person (a machine, an account, a model, a lesson), not a session: opening the
+    /// row opens Decisions on it.
+    var decision: String?
+}
+
 /// A window's content: a 13/600 heading with its icon and its own actions on the right, then the content.
 struct ScreenCard<Content: View, Actions: View>: View {
     let title: String
@@ -47,12 +63,14 @@ struct EmptyLine: View {
 /// An item's name over its detail, one line each.
 struct ItemLabel: View {
     let item: ShellItem
+    /// The most lines the title takes; nil where what it says must be read whole (a request answered on the bell).
+    var titleLines: Int? = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(item.title).coreFont(size: MacTextSize.body, weight: .medium)
-            Text(item.detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
+            Text(item.title).coreFont(size: MacTextSize.body, weight: .medium).lineLimit(titleLines)
+                .multilineTextAlignment(.leading)
+            Text(item.detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary).lineLimit(1)
         }
-        .lineLimit(1)
     }
 }
 

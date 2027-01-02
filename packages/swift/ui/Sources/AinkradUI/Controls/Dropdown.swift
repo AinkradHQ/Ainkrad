@@ -12,10 +12,13 @@ public struct CoreDropdownItem: Identifiable {
     public let checked: Bool
     /// Quiet words at the right of the row.
     public let note: String?
+    /// Set off from the rows above it by a gap: the one choice that is not like the others.
+    public let apart: Bool
     public let run: @MainActor () -> Void
     public init(
         _ title: String, id: AnyHashable? = nil, symbol: String? = nil, destructive: Bool = false,
-        enabled: Bool = true, checked: Bool = false, note: String? = nil, run: @escaping @MainActor () -> Void
+        enabled: Bool = true, checked: Bool = false, note: String? = nil, apart: Bool = false,
+        run: @escaping @MainActor () -> Void
     ) {
         self.id = id ?? AnyHashable(title)
         self.title = title
@@ -24,6 +27,7 @@ public struct CoreDropdownItem: Identifiable {
         self.enabled = enabled
         self.checked = checked
         self.note = note
+        self.apart = apart
         self.run = run
     }
 }
@@ -166,8 +170,7 @@ public struct CoreDropdown<Label: View>: View {
             }
         }
         .padding(Space.s1)
-        .frame(minWidth: max(Space.s8 * 6, triggerWidth), alignment: .leading)
-        .fixedSize()
+        .modifier(MenuWidth(least: max(Space.s8 * 6, triggerWidth)))
         .coreMenuPanel()
         .coreWindowFrame($panelFrame)
         .accessibilityElement(children: .contain)
@@ -176,7 +179,8 @@ public struct CoreDropdown<Label: View>: View {
     private var rows: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, item in
-                choice(item, on: i == selected).id(item.id)
+                // A search brings rows together: the gap is the whole list's.
+                choice(item, on: i == selected).id(item.id).padding(.top, item.apart && i > 0 ? Space.s2 : 0)
             }
         }
     }
@@ -208,10 +212,12 @@ public struct CoreDropdown<Label: View>: View {
                     Image(systemName: symbol).coreFont(size: MacTextSize.body, weight: .medium)
                         .frame(width: Space.s4).accessibilityHidden(true)
                 }
-                Text(item.title).coreFont(size: MacTextSize.body).lineLimit(1)
+                Text(item.title).coreFont(size: MacTextSize.body).lineLimit(1).layoutPriority(1)
                 Spacer(minLength: Space.s3)
                 if let note = item.note {
+                    // Cut short where the window has no room for all of it; the pointer still reads it whole.
                     Text(note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
+                        .lineLimit(1).help(note)
                 }
             }
             .foregroundStyle(item.destructive ? GlassInk.red : GlassInk.primary)
@@ -239,7 +245,8 @@ public struct CoreDropdown<Label: View>: View {
     private var estimatedHeight: CGFloat {
         let n = CGFloat(min(max(items.count, 1), Self.mostRows))
         let search = searches ? MacSize.controlMd + Space.s1 : 0
-        return search + n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4
+        let gaps = CGFloat(items.dropFirst().count(where: \.apart)) * Space.s2
+        return search + n * (MacSize.controlMd + Space.s1) + max(n - 1, 0) * Space.s1 + Space.s1 * 4 + gaps
     }
 
     private func choose(_ item: CoreDropdownItem) {
@@ -302,6 +309,8 @@ extension EnvironmentValues {
     @Entry var coreMenuHost = false
     /// The height a menu has where the layer placed it: a long list shows fewer rows rather than run off the window.
     @Entry var coreMenuRoom: CGFloat = .infinity
+    /// The room beside a menu's button, which its width stays inside.
+    @Entry var coreMenuWidth: CGFloat = .infinity
 }
 
 /// A long menu's list: its rows' height, or less when the room the menu layer gave it is shorter (the list scrolls).
@@ -331,6 +340,17 @@ extension View {
     }
 }
 
+/// A menu as wide as its longest row: never narrower than `least` (its button), never wider than the room beside the
+/// button. A third-of-the-screen window cut a long note at its edge (2027-01-01 walk); now the note is cut short.
+private struct MenuWidth: ViewModifier {
+    let least: CGFloat
+    @Environment(\.coreMenuWidth) private var room
+
+    func body(content: Content) -> some View {
+        content.frame(minWidth: least, maxWidth: max(least, room), alignment: .leading).fixedSize()
+    }
+}
+
 /// Puts a menu under its button when it fits (or when there is more room below), else above it; lined up with the
 /// button's leading edge, or its trailing edge when the leading side has no room.
 struct MenuPlacement: View {
@@ -346,6 +366,7 @@ struct MenuPlacement: View {
         let leading = bounds.width - rect.minX >= Space.s8 * 10
         panel
             .environment(\.coreMenuRoom, (below ? roomBelow : roomAbove) - Space.s2)
+            .environment(\.coreMenuWidth, (leading ? bounds.width - rect.minX : rect.maxX) - Space.s2)
             .frame(
                 width: max(leading ? bounds.width - rect.minX : rect.maxX, 1), alignment: leading ? .leading : .trailing
             )

@@ -69,11 +69,26 @@ struct SessionStart: View {
                             attached: !model.draft.attachments.isEmpty, paste: model.paste,
                             send: { Task { await model.start() } }
                         ) {
-                            AgentPicker()
+                            AgentPicker(draft: $model.draft, stores: model.stores)
                             AttachButton()
                             AccountPicker()
-                            ModePicker()
+                            ModePicker(draft: $model.draft, stores: model.stores)
                             ModelPicker()
+                        }
+                        // Core takes a few seconds to pick a machine and start. The page looked unsent meanwhile, its
+                        // box and Send live, while the list already showed the session (2027-01-01 walk).
+                        .disabled(model.sending)
+                        if model.sending {
+                            HStack(spacing: Space.s2) {
+                                ProgressView().controlSize(.mini)
+                                Text("Sent. Starting your AI Session…")
+                            }
+                            .coreFont(size: MacTextSize.detail)
+                            .foregroundStyle(GlassInk.tertiary)
+                            .accessibilityElement(children: .combine)
+                        }
+                        if let project = model.draft.project(in: model.stores) {
+                            SessionStartValues(project: project)
                         }
                     }
                     if !first { PickUp() }
@@ -91,14 +106,14 @@ struct SessionStart: View {
     }
 }
 
-/// "Orbit ▾ on a new branch from main, on studio-mac ▾ · online": where the next session runs, each part a dropdown.
+/// "Orbit ▾ starting from main ▾ on studio-mac ▾ · online": where the next session runs, each part a dropdown.
 private struct WhereLine: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         let stores = model.stores
         let project = model.draft.project(in: stores)
-        let runner = model.draft.runner(in: stores)
         let pinned = model.draft.pinned(in: stores)
         HStack(spacing: Space.s1) {
             CoreQuietPicker(symbol: "folder", title: project?.name ?? "No project", help: "Pick the project") {
@@ -108,70 +123,20 @@ private struct WhereLine: View {
                     }
                 }
             }
-            // The agent makes its own branches from here. Without a stored branch, it starts from the repo's default one.
-            Group {
-                if let base = project?.defaultBranch {
-                    Text("starting from ") + Text(base).fontWeight(.semibold) + Text(", on")
-                } else {
-                    Text("starting from its default branch, on")
-                }
-            }
-            .coreFont(size: MacTextSize.detail)
-            .foregroundStyle(GlassInk.secondary)
-            CoreQuietPicker(
-                symbol: "server.rack", title: pinned?.name ?? (runner == nil ? "No machine" : "any machine"),
-                help: "Pick the machine, or let Core pick one that's free"
-            ) {
-                [
-                    CoreDropdownItem(
-                        "Any machine", id: "", symbol: "server.rack", checked: pinned == nil, note: "Core picks"
-                    ) { model.draft.runner = "" }
-                ]
-                    + stores.runners.records.map { item in
-                        CoreDropdownItem(
-                            item.name, id: item.id, symbol: "server.rack", enabled: item.online,
-                            checked: item.id == pinned?.id, note: note(item)
-                        ) { model.draft.runner = item.id }
-                    }
-            }
+            // From the default branch the agent makes its own branches; on a picked one it goes on with that.
+            Text("starting from").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+            StartBranchPicker(project: project)
+            Text("on").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+            MachinePicker(draft: $model.draft, stores: stores)
             if let runner = pinned {
-                Text(runner.online ? "· " + (note(runner) ?? "online") : "· offline")
+                Text(runner.online ? "· " + (MachinePicker.note(runner, in: stores) ?? "online") : "· offline")
                     .coreFont(size: MacTextSize.detail)
                     .foregroundStyle(GlassInk.tertiary)
+            } else if let free = stores.slots(of: stores.runners.records.filter(\.online)) {
+                Text("· \(free)").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             }
         }
         .lineLimit(1)
-    }
-}
-
-extension WhereLine {
-    /// A machine's note in the menu: offline, no agent ready there, or its free slots. Picking a machine without the
-    /// agent gave no hint before (2026-12-25 walk).
-    fileprivate func note(_ runner: Runner) -> String? {
-        guard runner.online else { return "Offline" }
-        let stores = model.stores
-        let accounts = stores.logins.records.map(LoginAccount.init)
-        let ready = MachineFacts.agents(runner, accounts: accounts).filter(\.ready)
-        return ready.isEmpty ? "No agent ready" : stores.slots(of: runner)
-    }
-}
-
-/// The agent and model the next session uses, from what its machine can run.
-private struct AgentPicker: View {
-    @Environment(SessionsModel.self) private var model
-
-    var body: some View {
-        let stores = model.stores
-        let agents = model.draft.agents(in: stores)
-        let current = model.draft.agent(in: stores)
-        let name = agents.first(where: { $0.id == current })?.name ?? "No agent ready"
-        CoreQuietPicker(symbol: "sparkle", mark: current, title: name, help: "Pick the agent") {
-            agents.map { agent in
-                CoreDropdownItem(agent.name, id: agent.id, checked: agent.id == current) {
-                    model.draft.agent = agent.id
-                }
-            }
-        }
     }
 }
 
@@ -186,7 +151,7 @@ private struct AccountPicker: View {
         if !accounts.isEmpty {
             let pinned = model.draft.loginID(in: stores)
             CoreQuietPicker(
-                symbol: "person.crop.circle", title: model.draft.accountTitle(in: stores),
+                symbol: "person.crop.circle", label: "Account", title: model.draft.accountTitle(in: stores),
                 help: "Pick the account it runs on"
             ) {
                 [
@@ -205,37 +170,17 @@ private struct AccountPicker: View {
     }
 }
 
-/// How much it may do before it asks: the chosen agent's own modes. Hidden when its machine hasn't said.
-private struct ModePicker: View {
-    @Environment(SessionsModel.self) private var model
-
-    var body: some View {
-        let modes = model.draft.modes(in: model.stores)
-        if let first = modes.first {
-            let current = modes.first { $0.id == model.draft.startMode(in: model.stores) } ?? first
-            CoreQuietPicker(
-                symbol: ModeSymbol.of(current.id), title: current.name, help: "Pick how much it may do before it asks"
-            ) {
-                modes.map { mode in
-                    CoreDropdownItem(
-                        mode.name, id: mode.id, symbol: ModeSymbol.of(mode.id), checked: mode.id == current.id
-                    ) { model.draft.mode = mode.id }
-                }
-            }
-        }
-    }
-}
-
 /// The model it starts on: Auto, or one of those the agent offers; hidden until its machine reports them.
 private struct ModelPicker: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let models = model.draft.models(in: model.stores)
+        let models = model.draft.models(in: model.stores).map { MenuChoice(id: $0.id, name: $0.name) }
         if models.count > 1 {
             let current = models.first { $0.id == model.draft.startModel(in: model.stores) }
             CoreQuietPicker(
-                symbol: "cpu", title: current?.name ?? ModelChoice.standard.title,
+                symbol: "cpu", label: "Model",
+                title: current.map { ModelMenu.title($0.name) } ?? ModelChoice.standard.title,
                 help: "Pick the model it answers with"
             ) {
                 [
@@ -243,22 +188,22 @@ private struct ModelPicker: View {
                         ModelChoice.standard.title, id: "auto", checked: current == nil, note: ModelChoice.autoNote
                     ) { model.draft.model = "" }
                 ]
-                    + models.map { choice in
-                        CoreDropdownItem(choice.name, id: choice.id, checked: choice.id == current?.id) {
-                            model.draft.model = choice.id
-                        }
+                    + ModelMenu.rows(models, auto: true, keeping: current?.id).map { row in
+                        CoreDropdownItem(
+                            row.title, id: row.id, checked: row.id == current?.id, note: row.note, apart: row.apart
+                        ) { model.draft.model = row.id }
                     }
             }
         }
     }
 }
 
-/// The three sessions changed last that aren't done: one click opens it again.
+/// The three sessions changed last that aren't done or put away: one click opens it again.
 private struct PickUp: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let recent = model.stores.sessions.records.filter { !$0.state.isOver }.prefix(3)
+        let recent = model.stores.sessions.records.filter { !$0.state.isOver && $0.archived != true }.prefix(3)
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: Space.s1) {
                 Text("Pick up where you left off").coreFont(size: MacTextSize.detail, weight: .semibold)
@@ -285,10 +230,10 @@ private struct PickUpRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.s3) {
-                StatusDot(color: palette.tone(session.state.tone))
+                StatusDot(color: palette.tone(session.phase.tone))
                 Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(GlassInk.primary)
-                Text([project, session.state.label].compactMap { $0 }.joined(separator: " · "))
+                Text([project, session.phaseLabel].compactMap { $0 }.joined(separator: " · "))
                     .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 Spacer(minLength: Space.s2)
                 TimelineView(.periodic(from: .now, by: 30)) { context in

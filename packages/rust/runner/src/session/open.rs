@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use ainkrad_protocol::api::{SessionState, Update};
-use ainkrad_protocol::link::{Resume, SessionStart};
+use ainkrad_protocol::link::{Resume, SessionStart, instructions};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::turn::{Takes, instructions, mode_ids};
+use super::turn::{Takes, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
@@ -36,9 +36,8 @@ impl Session {
                 config.name
             )));
         }
+        // Written by `serve`, and renewed since if it was near its end.
         let github = crate::github::folder(&shared.dir, start.session_id.as_str());
-        crate::github::apply(&github, start.github.as_ref(), start.resume.is_some())
-            .map_err(|e| Stop::Failed(format!("Couldn't write the GitHub login: {e}")))?;
         let work = {
             let (shared, start) = (Arc::clone(&shared), start.clone());
             tokio::task::spawn_blocking(move || shared.workspace.prepare_start(&start))
@@ -76,6 +75,14 @@ impl Session {
                 env.entry(key.to_owned()).or_insert_with(|| "1".to_owned());
             }
         }
+        // An agent without modes asks through its own setting (OpenCode's is off until told).
+        let command = config.command.clone();
+        let mut env = tokio::task::spawn_blocking(move || {
+            crate::asks::turn_on(&command, &mut env);
+            env
+        })
+        .await
+        .map_err(|e| Stop::Failed(e.to_string()))?;
         env.extend(start.env.clone());
         env.extend(applied.env);
         let exe = std::env::current_exe().unwrap_or_default();
@@ -83,6 +90,9 @@ impl Session {
             redactor.known("github_token", &token);
         }
         env.extend(crate::github::env(Some(&github), &exe));
+        // A folder laid out like a repo is none to the agent's git: its settings could name a
+        // program to run.
+        crate::github::set(&mut env, "safe.bareRepository", "explicit");
         let log = shared.logs.join(format!("{}.log", start.session_id));
         let agent = Agent::spawn(&config.command, &work, &env, &log)
             .map_err(|e| Stop::Failed(format!("Couldn't start {}: {e}", config.name)))?;
@@ -117,10 +127,14 @@ impl Session {
             root: format!("{}/", work.display()),
             written: applied.written,
             switch: None,
+            said: None,
             notes: None,
             brief: None,
+            background: HashSet::new(),
+            words: String::new(),
         };
-        let init = json!({ "protocolVersion": 1, "clientCapabilities": {} });
+        let init =
+            json!({ "protocolVersion": 1, "clientCapabilities": super::rest::capabilities() });
         let init = session.call("initialize", init).await?;
         let resumable = init["agentCapabilities"]["loadSession"] == true;
         if let Some(method) = sign_in(&config, &env, &init) {
@@ -220,29 +234,44 @@ impl Session {
         // The model, like the mode, is a preference: one the agent doesn't offer is skipped. Agents
         // that list models without a `model` config option take ACP `session/set_model`.
         let offers = crate::agents::Offers::from_session(&answer);
-        if let Some(model) = start
-            .model
-            .clone()
-            .filter(|model| offers.models.iter().any(|m| &m.id == model))
-        {
+        let asked = start.model.as_ref();
+        let offered = asked.and_then(|model| offers.models.iter().find(|m| &m.id == model));
+        if let Some(model) = offered {
             let acp_id = &session.meta.acp_id;
             let (method, params) = match offers.model_option {
                 Some(config_id) => (
                     "session/set_config_option",
-                    json!({ "sessionId": acp_id, "configId": config_id, "value": model }),
+                    json!({ "sessionId": acp_id, "configId": config_id, "value": model.id }),
                 ),
                 None => (
                     "session/set_model",
-                    json!({ "sessionId": acp_id, "modelId": model }),
+                    json!({ "sessionId": acp_id, "modelId": model.id }),
                 ),
             };
             match session.call(method, params).await {
                 Err(Stop::Failed(why)) => {
-                    tracing::warn!(session = %session.id, %why, "model not set")
+                    tracing::warn!(session = %session.id, %why, "model not set");
+                    let text = format!(
+                        "Couldn't set the model to {}: this session runs on the agent's own.",
+                        model.name
+                    );
+                    session.emit(Update::Note { text });
                 }
                 Err(stop) => return Err(stop),
+                // The agent answers with every setting as it is now. Left unsaid, the session kept
+                // what the agent reported when its mode was set, before the model: a session
+                // started on Sonnet read "Default" from its first row (2027-01-01 walk).
+                Ok(set) if set["configOptions"].is_array() => {
+                    let update = json!({ "sessionUpdate": "config_option_update", "configOptions": set["configOptions"] });
+                    session.emit(Update::Acp(update));
+                }
                 Ok(_) => {}
             }
+        } else if let Some(model) = asked {
+            // Chosen by the person or by Core: a start on another model than asked says so.
+            let text =
+                format!("This agent doesn't offer the model {model} here: it runs on its own.");
+            session.emit(Update::Note { text });
         }
         session.set_state(SessionState::Working);
         Ok(session)

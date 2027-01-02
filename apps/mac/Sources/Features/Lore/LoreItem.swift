@@ -92,7 +92,32 @@ struct NoteVersion: Identifiable, Equatable, Sendable {
     var device: String
     var wordsAdded: Int
     var wordsRemoved: Int
+    /// The AI Session that saved it; nil for a person's save.
+    var sessionID: String?
     var id: Int { n }
+
+    /// A gap this long between two saves is a pause in the typing.
+    static let pause: TimeInterval = 120
+
+    /// History's rows from Core's versions (newest first, one per autosave): a run of saves by the same writer with no
+    /// pause between them is one row, the newest, with the run's words. Core keeps every version, because a save from
+    /// an older one is merged against it.
+    static func grouped(_ versions: [NoteVersion]) -> [NoteVersion] {
+        var rows: [NoteVersion] = []
+        var earliest = Date.distantPast
+        for version in versions {
+            if let row = rows.last, row.kind == .edited, version.kind == .edited, row.device == version.device,
+                row.sessionID == version.sessionID, earliest.timeIntervalSince(version.at) < pause
+            {
+                rows[rows.count - 1].wordsAdded += version.wordsAdded
+                rows[rows.count - 1].wordsRemoved += version.wordsRemoved
+            } else {
+                rows.append(version)
+            }
+            earliest = version.at
+        }
+        return rows
+    }
 }
 
 /// A search hit: the note and the line that matched, its matched words as character ranges.
@@ -241,6 +266,7 @@ enum LoreWords {
     }
 
     static func notes(_ n: Int) -> String { n == 1 ? "1 note" : "\(n) notes" }
+    static func folders(_ n: Int) -> String { n == 1 ? "1 folder" : "\(n) folders" }
     static func words(_ n: Int) -> String { n == 1 ? "1 word" : "\(n) words" }
     /// "Couldn't save"'s hover when Core refused the save or it overlaps: nothing tries again on its own.
     static let refused = "Core didn’t take this save, so Lore won’t try again on its own. Click to try now."

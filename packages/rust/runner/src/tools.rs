@@ -10,6 +10,8 @@ use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use ainkrad_protocol::api::tools::TOOLS;
+
 use crate::acp::kept_env;
 use crate::join::tls_config;
 use crate::state::State;
@@ -143,6 +145,22 @@ pub fn path() -> String {
         Ok(state) => with_tools(&dir(state.dir()), &inherited),
         Err(_) => inherited,
     }
+}
+
+/// The command-line tools an AI Session reaches for that are on an agent's `PATH` here, of the ones
+/// looked for ([`TOOLS`]). Core shows what a machine lacks and picks a machine that has what a
+/// project needs: without `gh` every pull request and CI read ended in `gh: not found`, and a Go
+/// test run went to a machine with no Go (2027-01-01 walk).
+// ponytail: a file of that name on the PATH counts, unasked: running each for its version can
+// open macOS's "install the developer tools" dialog from a background machine. Ask the tools
+// once that is ruled out.
+pub fn found() -> Vec<String> {
+    let path = path();
+    TOOLS
+        .into_iter()
+        .filter(|tool| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn with_tools(tools: &Path, inherited: &str) -> String {

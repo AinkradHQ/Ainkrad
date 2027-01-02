@@ -4,15 +4,25 @@
 //! login of its own. git then runs with a config that clears any machine-wide
 //! helper for github.com and asks `ainkrad git-credential` instead, which answers with the token
 //! for github.com only, the token for the repo's owner when Core sent one per owner (`owners`,
-//! one `owner token` per line); `gh` gets `GH_TOKEN` and a config folder of its own, and runs
-//! through `bin/gh`, which swaps in the token of the repo's owner (`-R owner/repo`, else the
-//! folder's origin). Without a token github.com gets nothing, never the machine's own login.
+//! one `owner token` per line); `gh` gets a config folder of its own and runs through `bin/gh`,
+//! which hands it the token of the repo's owner (`-R owner/repo`, else the folder's origin), else
+//! the job's. The token is in no job's environment: there every program the job starts (a
+//! package's install script, a test) would inherit it, and `env` would print it. Only a terminal,
+//! the person's own shell, has `GH_TOKEN`. Without a token github.com gets nothing, never the
+//! machine's own login.
+//!
+//! ponytail: the files are still the job's to read (0600, outside its worktree, so a read asks
+//! in a mode that asks): `gh` and git run as the same user. Out of reach for good means a
+//! sandbox. With a GitHub App on Core, what a session can read lasts an hour and reaches only its
+//! repos; it asks for the next one before then ([`ending`]), and a terminal in the session's folder
+//! gets that token too. A project's or a machine's own terminal keeps the person's.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ainkrad_protocol::link::GitHub;
 
@@ -34,10 +44,33 @@ fn identity_file(token_file: &Path) -> PathBuf {
     token_file.with_file_name("identity")
 }
 
+/// Beside the token: when it ends, in unix seconds; absent for one that doesn't.
+fn expires_file(token_file: &Path) -> PathBuf {
+    token_file.with_file_name("expires")
+}
+
+/// A token with less than this left, in seconds, is asked for again; Core replaces it from the
+/// same point.
+const ASK_WITHIN: u64 = 600;
+
+/// Whether the token in a job's `folder` ends soon, or has ended.
+pub(crate) fn ending(folder: &Path) -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    fs::read_to_string(expires_file(&token_file(folder)))
+        .ok()
+        .and_then(|at| at.parse::<u64>().ok())
+        .is_some_and(|at| at <= now.saturating_add(ASK_WITHIN))
+}
+
 /// Writes `content` to `file` with `mode` whole: replaced, not rewritten in place, so a git or a
 /// shell reading it at this moment reads all of it.
 pub(crate) fn write_whole(file: &Path, content: &str, mode: u32) -> std::io::Result<()> {
-    let fresh = file.with_extension("new");
+    // Its own name: a new token can be written while a resumed session writes the same file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let n = WRITES.fetch_add(1, Ordering::Relaxed);
+    let fresh = file.with_extension(format!("new{}-{n}", std::process::id()));
     // A leftover would keep its own mode: `mode` applies only to a file being made.
     remove(&fresh)?;
     fs::OpenOptions::new()
@@ -50,8 +83,8 @@ pub(crate) fn write_whole(file: &Path, content: &str, mode: u32) -> std::io::Res
     fs::rename(fresh, file)
 }
 
-/// `bin/gh`: picks the token of the owner `gh` works on, then runs the real `gh` (the next one on
-/// `PATH`). Tokens stay in the folder's files, never in the script.
+/// `bin/gh`: picks the token of the owner `gh` works on, else the job's own, then runs the real
+/// `gh` (the next one on `PATH`) with it. Tokens stay in the folder's files, never in the script.
 fn shim(folder: &Path) -> String {
     let folder = quote(folder);
     format!(
@@ -67,10 +100,16 @@ done
 [ -n "$repo" ] || repo=$(git remote get-url origin 2>/dev/null)
 owner=$(printf '%s' "$repo" | sed -E 's#^(https://|ssh://)?(git@)?github\.com[:/]##; s#/.*##' | tr 'A-Z' 'a-z')
 token=$(awk -v o="$owner" '$1 == o {{ print $2 }}' "$dir/owners" 2>/dev/null)
+[ -n "$token" ] || token=$(cat "$dir/token" 2>/dev/null)
 [ -n "$token" ] && GH_TOKEN=$token && export GH_TOKEN
 set -f; IFS=:; path=
 for d in $PATH; do [ "$d" = "$dir/bin" ] || path=${{path:+$path:}}$d; done
 unset IFS; PATH=$path
+command -v gh >/dev/null 2>&1 || {{
+  echo "gh isn't installed on this machine, so nothing here can reach GitHub's pull requests or CI." >&2
+  echo "Install it there (macOS: brew install gh; Debian or Ubuntu: sudo apt install gh), then try again." >&2
+  exit 127
+}}
 exec gh "$@"
 "#
     )
@@ -131,6 +170,13 @@ pub(crate) fn forget_all_but(state: &Path, keep: &[&str]) {
     }
 }
 
+/// The job's own token, for a terminal's `GH_TOKEN`.
+pub(crate) fn token(folder: &Path) -> Option<String> {
+    fs::read_to_string(token_file(folder))
+        .ok()
+        .filter(|token| !token.trim().is_empty())
+}
+
 /// Every token in a job's folder, so its logs can hide them.
 pub(crate) fn tokens(folder: &Path) -> Vec<String> {
     let file = token_file(folder);
@@ -147,7 +193,8 @@ pub(crate) fn tokens(folder: &Path) -> Vec<String> {
 
 /// Writes the token a job's frame carries into its `folder`, or removes it when the frame
 /// carries none (Core has no connection for the owner). A resumed session has no start, so it
-/// keeps what is there.
+/// keeps what is there, with this version's `bin/gh`: one written by an older machine counted on
+/// `GH_TOKEN` in the environment.
 pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> std::io::Result<()> {
     let file = token_file(folder);
     match github {
@@ -173,12 +220,21 @@ pub(crate) fn apply(folder: &Path, github: Option<&GitHub>, resumed: bool) -> st
                 .mode(0o700)
                 .create(&bin)?;
             write_whole(&bin.join("gh"), &shim(folder), 0o700)?;
-            write_whole(&file, &github.token, 0o600)
+            write_whole(&file, &github.token, 0o600)?;
+            // After the token, so a failed write leaves the old end and it is asked for again.
+            match github.expires_at {
+                Some(at) => write_whole(&expires_file(&file), &at.to_string(), 0o600),
+                None => remove(&expires_file(&file)),
+            }
         }
-        None if resumed => Ok(()),
+        None if resumed => match folder.join("bin/gh") {
+            gh if gh.exists() => write_whole(&gh, &shim(folder), 0o700),
+            _ => Ok(()),
+        },
         None => {
             remove(&owners_file(&file))?;
             remove(&identity_file(&file))?;
+            remove(&expires_file(&file))?;
             remove(&file)
         }
     }
@@ -216,10 +272,9 @@ pub fn env(folder: Option<&Path>, exe: &Path) -> BTreeMap<String, String> {
             env.insert(key.into(), email.to_owned());
         }
     }
-    if let Ok(token) = fs::read_to_string(&file) {
+    if file.exists() {
         let helper = format!("!{} git-credential {}", quote(exe), quote(&file));
         env.extend([
-            ("GH_TOKEN".into(), token),
             ("GIT_CONFIG_COUNT".into(), "3".into()),
             ("GIT_CONFIG_KEY_1".into(), HELPER_KEY.into()),
             ("GIT_CONFIG_VALUE_1".into(), helper),
@@ -234,6 +289,14 @@ pub fn env(folder: Option<&Path>, exe: &Path) -> BTreeMap<String, String> {
         }
     }
     env
+}
+
+/// Adds one git setting to the `GIT_CONFIG_*` variables in `env`.
+pub(crate) fn set(env: &mut BTreeMap<String, String>, key: &str, value: &str) {
+    let count: usize = (env.get("GIT_CONFIG_COUNT")).map_or(0, |count| count.parse().unwrap_or(0));
+    env.insert(format!("GIT_CONFIG_KEY_{count}"), key.to_owned());
+    env.insert(format!("GIT_CONFIG_VALUE_{count}"), value.to_owned());
+    env.insert("GIT_CONFIG_COUNT".into(), (count + 1).to_string());
 }
 
 /// For a shell: one argument, whatever the path holds.
@@ -278,136 +341,13 @@ pub fn credential(
             .find(|(name, _)| *name == owner)
             .map(|(_, token)| token.to_owned())
     });
-    let Some(token) = own.or_else(|| fs::read_to_string(token_file).ok()) else {
+    let token = own.or_else(|| fs::read_to_string(token_file).ok());
+    // An empty token is a job with a name and no login.
+    let Some(token) = token.filter(|token| !token.trim().is_empty()) else {
         return Ok(());
     };
     writeln!(out, "username=x-access-token\npassword={}", token.trim())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::PermissionsExt;
-
-    fn ask(file: &Path, action: &str, input: &str) -> String {
-        let mut out = Vec::new();
-        credential(file, action, input.as_bytes(), &mut out).unwrap();
-        String::from_utf8(out).unwrap()
-    }
-
-    #[test]
-    fn the_helper_answers_for_github_only() {
-        let root = tempfile::tempdir().unwrap();
-        apply(
-            root.path(),
-            Some(&GitHub {
-                token: "gho_secret".into(),
-                owners: [("Harbor-Labs".to_owned(), "gho_harbor".to_owned())].into(),
-                identity: Some(ainkrad_protocol::link::GitIdentity {
-                    name: "Ada Lovelace".into(),
-                    email: "7+ada@users.noreply.github.com".into(),
-                }),
-            }),
-            false,
-        )
-        .unwrap();
-        let file = token_file(root.path());
-        // The job commits as the GitHub account, author and committer both.
-        let vars = env(Some(root.path()), Path::new("/bin/ainkrad"));
-        assert_eq!(vars["GIT_AUTHOR_NAME"], "Ada Lovelace");
-        assert_eq!(
-            vars["GIT_COMMITTER_EMAIL"],
-            "7+ada@users.noreply.github.com"
-        );
-        let mode = fs::metadata(&file).unwrap().permissions();
-        assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&mode) & 0o777,
-            0o600
-        );
-
-        let github = "protocol=https\nhost=github.com\npath=example/demo.git\n\n";
-        assert_eq!(
-            ask(&file, "get", github),
-            "username=x-access-token\npassword=gho_secret\n"
-        );
-        // A repo of another owner Core has a token for gets that one.
-        let harbor = "protocol=https\nhost=github.com\npath=harbor-labs/web.git\n\n";
-        assert_eq!(
-            ask(&file, "get", harbor),
-            "username=x-access-token\npassword=gho_harbor\n"
-        );
-        assert_eq!(ask(&file, "get", "protocol=https\nhost=gitlab.com\n"), "");
-        assert_eq!(ask(&file, "get", "protocol=http\nhost=github.com\n"), "");
-        assert_eq!(ask(&file, "store", github), "");
-
-        // `gh` runs through `bin/gh`, which picks the owner's token; the real one is next on PATH.
-        let real = root.path().join("real");
-        fs::create_dir_all(&real).unwrap();
-        fs::write(real.join("gh"), "#!/bin/sh\necho \"$GH_TOKEN $*\"\n").unwrap();
-        fs::set_permissions(real.join("gh"), fs::Permissions::from_mode(0o755)).unwrap();
-        let vars = env(Some(root.path()), Path::new("/x"));
-        assert_eq!(tokens(root.path()), ["gho_secret", "gho_harbor"]);
-        let path = vars["PATH"].split(':').next().unwrap().to_owned();
-        let gh = |args: &[&str]| {
-            let out = std::process::Command::new("gh")
-                .args(args)
-                .current_dir(root.path())
-                .env("PATH", format!("{path}:{}:/usr/bin:/bin", real.display()))
-                .env("GH_TOKEN", &vars["GH_TOKEN"])
-                .output()
-                .unwrap();
-            String::from_utf8(out.stdout).unwrap()
-        };
-        assert_eq!(
-            gh(&["pr", "list", "-R", "Harbor-Labs/web"]),
-            "gho_harbor pr list -R Harbor-Labs/web\n"
-        );
-        assert_eq!(
-            gh(&["pr", "list", "--repo=https://github.com/harbor-labs/web"])
-                .split(' ')
-                .next(),
-            Some("gho_harbor")
-        );
-        // Another owner, or none: the job's own token.
-        assert_eq!(
-            gh(&["pr", "list", "-R", "acme/api"]).split(' ').next(),
-            Some("gho_secret")
-        );
-        assert_eq!(
-            gh(&["auth", "status"]).split(' ').next(),
-            Some("gho_secret")
-        );
-
-        // A resumed session keeps it; a start without GitHub removes it.
-        apply(root.path(), None, true).unwrap();
-        assert!(file.exists());
-        apply(root.path(), None, false).unwrap();
-        assert!(!file.exists() && !owners_file(&file).exists());
-        // Without Core's token: no token, and none of the machine's own either.
-        let without = env(Some(root.path()), Path::new("/x"));
-        assert!(!without.contains_key("GH_TOKEN"), "{without:?}");
-        assert_eq!(without["GIT_CONFIG_COUNT"], "1");
-        assert_eq!(without["GIT_CONFIG_VALUE_0"], "");
-        assert!(without["GH_CONFIG_DIR"].ends_with("/gh"));
-        assert_eq!(ask(&file, "get", github), "");
-        // A job of its own (a push, a clean) holds its tokens only while it runs.
-        let held = hold(
-            root.path(),
-            "push-7",
-            Some(&GitHub {
-                token: "gho_push".into(),
-                ..GitHub::default()
-            }),
-        )
-        .unwrap();
-        assert_eq!(fs::read_to_string(token_file(&held.0)).unwrap(), "gho_push");
-        let gone = held.0.clone();
-        drop(held);
-        assert!(!gone.exists());
-        // No job at all (`ainkrad machine clean`): only the machine's own helper is cleared, and
-        // no file is read from wherever it runs.
-        let none = env(None, Path::new("/x"));
-        assert_eq!(none.len(), 3, "{none:?}");
-        assert_eq!(none["GIT_CONFIG_VALUE_0"], "");
-    }
-}
+mod tests;

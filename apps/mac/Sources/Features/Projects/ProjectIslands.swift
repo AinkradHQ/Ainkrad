@@ -72,6 +72,30 @@ struct WorkRow<Lead: View, Sub: View, Trailing: View, Actions: View>: View {
     }
 }
 
+/// A row's fault and its fix on one line. Where both don't fit, the fix alone and then the word alone, whole: a
+/// narrow Repos card read "Can't fet… Recon…" (2027-01-02 walk).
+struct FaultLine<Fix: View>: View {
+    let word: String
+    let fix: Fix
+
+    init(_ word: String, @ViewBuilder fix: () -> Fix) {
+        self.word = word
+        self.fix = fix()
+    }
+
+    var body: some View {
+        let said = Text(word).foregroundStyle(GlassInk.amberInk)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.s1) {
+                said
+                fix
+            }
+            fix
+            said
+        }
+    }
+}
+
 extension WorkRow where Trailing == EmptyView {
     init(
         title: String, showsActions: Bool = false, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
@@ -94,12 +118,16 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
     let link: URL?
     /// Delete this branch (trash on hover, and in the right-click menu); nil when it can't be deleted.
     var delete: (() -> Void)?
+    /// How the row's actions are laid out among its neighbours.
+    var actions = HereActions.own
     @Environment(ProjectsModel.self) private var model
 
     init(
-        project: Project, focus: StartFocus, title: String, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
-        @ViewBuilder trailing: () -> Trailing, link: () -> URL?, delete: () -> (() -> Void)? = { nil }
+        project: Project, focus: StartFocus, title: String, actions: HereActions = .own,
+        @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub, @ViewBuilder trailing: () -> Trailing,
+        link: () -> URL?, delete: () -> (() -> Void)? = { nil }
     ) {
+        self.actions = actions
         self.delete = delete()
         self.project = project
         self.focus = focus
@@ -120,18 +148,19 @@ struct HereRow<Lead: View, Sub: View, Trailing: View>: View {
             } trailing: {
                 trailing
             } actions: {
-                CoreIconButton(symbol: "sparkle", label: "Start an AI Session \(what). It still gets every repo") {
-                    toggle()
-                }
-                if let link {
-                    CoreIconButton(symbol: "arrow.up.right.square", label: "Open it on GitHub") {
-                        NSWorkspace.shared.open(link)
+                if actions != .menuOnly {
+                    CoreIconButton(symbol: "sparkle", label: "Start an AI Session \(what). It still gets every repo") {
+                        toggle()
                     }
-                }
-                if let delete {
-                    CoreIconButton(
+                    if let link {
+                        CoreIconButton(symbol: "arrow.up.right.square", label: "Open it on GitHub") {
+                            NSWorkspace.shared.open(link)
+                        }
+                    }
+                    let trash = CoreIconButton(
                         symbol: "trash", label: "Delete this branch in \(focus.repo ?? "its repo") (Undo with ⌘Z)",
-                        action: delete)
+                        action: delete ?? {})
+                    if delete != nil { trash } else if actions == .aligned { trash.hidden() }
                 }
             }
             .coreContextMenu { menu }
@@ -170,6 +199,16 @@ extension HereRow where Trailing == EmptyView {
         self.init(
             project: project, focus: focus, title: title, lead: lead, sub: sub, trailing: { EmptyView() }, link: link)
     }
+}
+
+/// How a `HereRow` lays out its hover actions.
+enum HereActions {
+    /// Only the row's own: a list where no row, or every row, can be deleted.
+    case own
+    /// A row that can't be deleted keeps the trash's place, so columns line up with the rows that can.
+    case aligned
+    /// None on the row: they are in its right-click menu. Hidden at rest they still took a third of a narrow row.
+    case menuOnly
 }
 
 enum Rows {
@@ -250,8 +289,8 @@ struct PulseIsland: View {
             text(item).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             action(item)
-            if case .waiting(let id, _, _) = item, model.page.answering == "\(id) pulse",
-                let session = model.stores.sessions[id]
+            if case .waiting(let id, _, _) = item, let session = model.stores.sessions[id],
+                model.page.answering == AnswerToggle.key(session, "pulse")
             {
                 AnswerChoices(session: session, numbered: false)
             }
@@ -261,6 +300,7 @@ struct PulseIsland: View {
     private func symbol(_ item: ProjectHealth.Item) -> String {
         switch item {
         case .cantFetch, .failed: "exclamationmark.triangle"
+        case .checks(_, _, _, _, let words): words.symbol
         case .waiting: "questionmark.bubble"
         case .review: "arrow.triangle.pull"
         case .stale: "arrow.triangle.branch"
@@ -270,6 +310,7 @@ struct PulseIsland: View {
     private func hue(_ item: ProjectHealth.Item) -> Hue {
         switch item {
         case .cantFetch, .failed: .red
+        case .checks(_, _, _, _, let words): words.tone == .critical ? .red : .amber
         case .waiting: .amber
         case .review, .stale: .faint
         }
@@ -285,13 +326,17 @@ struct PulseIsland: View {
         case .review(let repo, let number, let title, _, let since):
             return bold("#\(number) \(title)") + Text(" in \(repo) has waited \(BranchWords.span(since)) for review.")
         case .stale(let branches):
+            // What matters before deleting is whether the work is safe (2027-01-01 walk: the card only gave ages).
             let repos = Set(branches.map(\.repo)).sorted().joined(separator: " and ")
-            let names = branches.map { "\($0.repo): \($0.name)" }.joined(separator: ", ")
+            let items = BranchItem.all(model.repoFacts[project.id], project: project, stale: branches)
+                .filter { $0.stale != nil }
             return bold(branches.count == 1 ? "1 branch" : "\(branches.count) branches")
                 + Text(" in \(repos) had no commits in over \(Prefs.clampedStale(staleDays)) days. ")
-                + Text(names).foregroundStyle(GlassInk.tertiary)
+                + Text(BranchItem.loss(items, numbered: true))
         case .failed(_, let title, let at):
             return bold(title) + Text(" stopped with an error \(BranchWords.ago(at)).")
+        case .checks(_, let title, let number, _, let words):
+            return bold("#\(number)") + Text(" from ") + bold(title) + Text(": \(words.sentence).")
         }
     }
 
@@ -301,8 +346,8 @@ struct PulseIsland: View {
         case .cantFetch:
             Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }.buttonStyle(small)
         case .waiting(let id, _, _):
-            if model.stores.sessions[id]?.pendingAsk != nil {
-                AnswerToggle(key: "\(id) pulse")
+            if let session = model.stores.sessions[id], session.askOnTheBell != nil {
+                AnswerToggle(session, "pulse")
             } else {
                 Button("Answer…") { model.openSession(id) }.buttonStyle(small).help("Open it to answer its question")
             }
@@ -315,12 +360,13 @@ struct PulseIsland: View {
             .buttonStyle(small).disabled(model.startBlocker(project) != nil || model.starting)
             .help("Start an AI Session that reviews this pull request")
         case .stale(let branches):
-            Button(branches.count == 1 ? "Delete 1 Branch…" : "Delete \(branches.count) Branches…") {
-                model.page.picked = Set(branches.map(\.id))
-                model.page.pulseDelete = true
-                model.page.confirmingDelete = true
+            // It opens the list with nothing ticked: what goes is picked there, each branch's state in view.
+            Button(branches.count == 1 ? "Review 1 Branch…" : "Review \(branches.count) Branches…") {
+                model.page.branchKind = .stale
+                model.page.section = .branches
             }
             .buttonStyle(small)
+            .help("Show the stale branches in Branches & Pull Requests")
         case .failed(let id, _, _):
             HStack(spacing: Space.s2) {
                 Button("Try Again") { Task { await model.tryAgain(id, item: item.id) } }.buttonStyle(small)
@@ -329,7 +375,46 @@ struct PulseIsland: View {
                 Button("Open AI Session") { model.openSession(id) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help("See what went wrong")
             }
+        case .checks(let id, _, _, let url, _):
+            HStack(spacing: Space.s2) {
+                Button("Open AI Session") { model.openSession(id) }.buttonStyle(small)
+                    .help("Ask it to look at its pull request's checks")
+                if let url = url.flatMap(URL.init(string:)) {
+                    Button("View Pull Request") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                        .help("Open its pull request on GitHub")
+                }
+            }
         }
+    }
+}
+
+/// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
+struct PullRequestChips: View {
+    let prs: [SessionPullRequest]
+    let multi: Bool
+    @Environment(\.corePalette) private var palette
+
+    var body: some View {
+        HStack(spacing: Space.s2) {
+            ForEach(prs.indices, id: \.self) { i in
+                let checks = prs[i].checks.map { CheckWords($0) }
+                HStack(spacing: Space.s1) {
+                    Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
+                    // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
+                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
+                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
+                    // Its checks as a mark in their tone; the words are its tooltip and what VoiceOver reads.
+                    if let checks {
+                        Image(systemName: checks.symbol).foregroundStyle(palette.tone(checks.tone))
+                            .accessibilityLabel(checks.label)
+                    }
+                }
+                .help(
+                    checks.map { "Pull request #\(prs[i].number): \($0.sentence)" } ?? "Pull request #\(prs[i].number)")
+            }
+        }
+        .coreFont(size: MacTextSize.detail, weight: .medium)
     }
 }
 

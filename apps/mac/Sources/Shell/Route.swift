@@ -70,9 +70,11 @@ enum ShellAction: Hashable, Sendable {
     /// ⌃⌘H from anywhere, ⌘N in Hosts: the Add Host sheet.
     case addHost
     /// Answer an open question: allow once, or reject.
-    case answer(id: String, allow: Bool)
+    case answer(id: String, ask: String, allow: Bool)
     /// Open one AI Session in its window.
     case openSession(id: String)
+    /// Open Decisions on one waiting decision.
+    case openDecision(id: String)
     /// Connect to a host (the launcher's Return on a host).
     case connectHost(id: String)
     /// Something in Lore, from the launcher anywhere or the shell's keys while Lore is in front.
@@ -81,5 +83,7 @@ enum ShellAction: Hashable, Sendable {
     enum Lore: Hashable, Sendable {
         case newNote, today, allNotes, palette, shortcuts
         case search(String)
+        /// One note, by id (the launcher's note rows).
+        case open(String)
     }
 }

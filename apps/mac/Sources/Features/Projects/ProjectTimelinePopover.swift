@@ -35,8 +35,8 @@ struct TimelinePopover: View {
                 Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
                     .foregroundStyle(GlassInk.primary).lineLimit(2)
                 HStack(spacing: Space.s1) {
-                    StatusDot(color: palette.tone(session.state.tone))
-                    Text("\(session.state.label) · \(reposLine(session))")
+                    StatusDot(color: palette.tone(session.phase.tone))
+                    Text("\(session.phaseLabel) · \(reposLine(session))")
                 }
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
             }

@@ -41,7 +41,7 @@ struct SlotLights: View {
             return runner.lastSeenAt.map { "Offline since \(MachineFacts.ago($0))" } ?? "Offline"
         }
         guard let session else { return "Free slot: a new AI Session starts at once" }
-        return "\(MachineFacts.stateWord(session.state)): \(session.title)"
+        return "\(session.phaseLabel): \(session.title)"
     }
 }
 
@@ -131,7 +131,7 @@ struct LiveLine: View {
     private var line: some View {
         HStack(spacing: Space.s2) {
             if let session = slots.running.first(where: { $0.state == .asking }) ?? slots.running.first {
-                Text(MachineFacts.stateWord(session.state)).fontWeight(.semibold)
+                Text(session.phaseLabel).fontWeight(.semibold)
                     .foregroundStyle(session.state == .asking ? GlassInk.amberInk : GlassInk.live)
                 Text(session.title).foregroundStyle(GlassInk.primary).lineLimit(1)
                 Spacer(minLength: 0)

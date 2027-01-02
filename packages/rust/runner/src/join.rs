@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use ureq::tls::{RootCerts, TlsConfig};
 
+use crate::output::output_within;
 use crate::state::{Credentials, State};
 use crate::{Error, Result};
 
@@ -199,6 +200,83 @@ pub fn memory_mb() -> Option<u64> {
     Some(bytes / (1024 * 1024))
 }
 
+/// The memory a new process could still get, in MB, and whether the computer is short of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryNow {
+    /// What a new process could still get.
+    pub free_mb: u64,
+    /// The computer is short of memory.
+    pub low: bool,
+}
+
+/// `vm_stat` and `sysctl` answer in milliseconds; one still running after this has hung, and the
+/// link's heartbeat waits behind it.
+const MEMORY_LIMIT: Duration = Duration::from_secs(2);
+
+/// This computer's memory right now; `None` if unread. Linux: `MemAvailable`, low under a tenth of
+/// `MemTotal`. macOS: the pages a process can get without swapping, low when the system itself
+/// reports memory pressure (swap in use says nothing there: it stays used long after). Blocking.
+pub fn memory_now() -> Option<MemoryNow> {
+    if cfg!(target_os = "linux") {
+        return linux_memory(&std::fs::read_to_string("/proc/meminfo").ok()?);
+    }
+    let said = |program: &str, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.args(args);
+        let out = output_within(command, MEMORY_LIMIT)?;
+        Some(String::from_utf8_lossy(&out).into_owned())
+    };
+    mac_memory(
+        &said("vm_stat", &[])?,
+        &said("sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])?,
+    )
+}
+
+fn linux_memory(meminfo: &str) -> Option<MemoryNow> {
+    let kb = |key: &str| -> Option<u64> {
+        let line = meminfo.lines().find(|l| l.starts_with(key))?;
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    let (total, free) = (kb("MemTotal:")?, kb("MemAvailable:")?);
+    Some(MemoryNow {
+        free_mb: free / 1024,
+        low: free < total / 10,
+    })
+}
+
+/// `vm_stat`'s free, inactive, speculative and purgeable pages; pressure level 1 is normal, 2 a
+/// warning, 4 critical.
+fn mac_memory(vm_stat: &str, pressure: &str) -> Option<MemoryNow> {
+    let page: u64 = (vm_stat.split("page size of ").nth(1)?)
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    let pages: u64 = (vm_stat.lines())
+        .filter(|line| {
+            [
+                "Pages free",
+                "Pages inactive",
+                "Pages speculative",
+                "Pages purgeable",
+            ]
+            .iter()
+            .any(|key| line.starts_with(key))
+        })
+        .filter_map(|line| {
+            line.rsplit(' ')
+                .next()?
+                .trim_end_matches('.')
+                .parse::<u64>()
+                .ok()
+        })
+        .sum();
+    Some(MemoryNow {
+        free_mb: pages * page / (1024 * 1024),
+        low: pressure.trim().parse::<u32>().ok()? >= 2,
+    })
+}
+
 /// Under this much memory a machine starts with one slot, and the Mac says it is low.
 pub const SMALL_MEMORY_MB: u64 = 2048;
 
@@ -363,41 +441,4 @@ fn with_headers<B>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn core_addresses_are_checked_and_trimmed() {
-        assert_eq!(
-            core_url(" https://core.example/ ").unwrap(),
-            "https://core.example"
-        );
-        assert_eq!(
-            core_url("http://127.0.0.1:7420").unwrap(),
-            "http://127.0.0.1:7420"
-        );
-        assert!(core_url("core.example").is_err());
-        assert!(core_url("https://").is_err());
-    }
-
-    #[test]
-    fn queries_are_encoded() {
-        assert_eq!(
-            encoded("roll back \"now\"&é"),
-            "roll%20back%20%22now%22%26%C3%A9"
-        );
-    }
-
-    #[test]
-    fn memory_is_read() {
-        assert!(memory_mb().is_some_and(|mb| mb > 0));
-    }
-
-    #[test]
-    fn platforms_use_the_api_names() {
-        let platform = platform();
-        assert!(
-            ["macos-arm64", "macos-x64", "linux-arm64", "linux-x64"].contains(&platform.as_str())
-        );
-    }
-}
+mod tests;

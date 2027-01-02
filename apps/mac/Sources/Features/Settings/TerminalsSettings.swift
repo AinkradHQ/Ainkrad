@@ -23,7 +23,7 @@ struct TerminalsSettings: View {
     var body: some View {
         VStack(spacing: Space.s4) {
             GlassSection(
-                "Theme", sub: "Colours inside every terminal. The window stays glass.",
+                "Theme", sub: "Colours inside every terminal. The tile stays glass.",
                 symbol: "circle.lefthalf.filled",
                 hue: .accent, index: 0
             ) {
@@ -43,7 +43,7 @@ struct TerminalsSettings: View {
                 }
             }
             GlassSection(
-                "Background", sub: "The theme's colour behind the text: solid, or see-through over the window.",
+                "Background", sub: "The theme's colour behind the text: solid, or see-through over the tile.",
                 symbol: "square.on.square", hue: .accent, index: 1
             ) {
                 SurfaceModeTabs(mode: $look)
@@ -86,7 +86,8 @@ struct TerminalsSettings: View {
             ) {
                 VStack(spacing: 0) {
                     SwitchLine(
-                        title: "Start terminals in Focus", sub: "Only the terminal, edge to edge. ⇧⌘F or Esc leaves.",
+                        title: "Start terminals in Focus",
+                        sub: "Only the terminal, when it has the screen to itself. ⇧⌘F or Esc leaves.",
                         isOn: $startInFocus)
                     SwitchLine(
                         title: "Hide the rail when a terminal opens", sub: "The list of terminals stays one ⌃⌘S away",

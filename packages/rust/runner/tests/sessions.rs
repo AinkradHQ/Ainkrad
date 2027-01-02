@@ -4,142 +4,15 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use ainkrad_protocol::api::{SessionState, SessionUpdateRow, Update};
-use ainkrad_protocol::ids::SessionId;
-use ainkrad_protocol::link::{Down, SessionStart, Up};
+use ainkrad_protocol::api::{SessionUpdateRow, Update};
+use ainkrad_protocol::link::{Down, Up};
 use ainkrad_runner::session::Sessions;
-use ainkrad_runner::state::{AgentConfig, Config};
+use ainkrad_runner::state::Config;
 use tokio::sync::mpsc;
-use tokio::time::timeout;
 
-struct Machine {
-    sessions: Sessions,
-    from_machine: mpsc::Receiver<Up>,
-    _dir: tempfile::TempDir,
-}
-
-fn machine(max_sessions: usize) -> Machine {
-    let dir = tempfile::tempdir().unwrap();
-    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-    let agent = |script: &str, ask_mode: Option<&str>| AgentConfig {
-        name: format!("Fake {script}"),
-        command: vec![
-            env!("CARGO_BIN_EXE_fake-agent").into(),
-            format!("{fixtures}/{script}.jsonl"),
-        ],
-        ask_mode: ask_mode.map(Into::into),
-        authenticate: None,
-        env: Default::default(),
-        login: None,
-    };
-    let config = Config {
-        max_sessions,
-        agents: BTreeMap::from([
-            ("claude".into(), agent("claude", Some("default"))),
-            ("codex".into(), agent("codex", None)),
-            (
-                "broken".into(),
-                AgentConfig {
-                    name: "Broken".into(),
-                    command: vec!["/no/such/agent".into()],
-                    ask_mode: None,
-                    authenticate: None,
-                    env: Default::default(),
-                    login: None,
-                },
-            ),
-        ]),
-    };
-    let (up, from_machine) = mpsc::channel(1024);
-    Machine {
-        sessions: Sessions::new(dir.path(), config, "ak_run_machine_secret", up),
-        from_machine,
-        _dir: dir,
-    }
-}
-
-fn start(agent: &str, prompt: &str) -> (SessionId, Down) {
-    let id = SessionId::generate();
-    let start = SessionStart {
-        session_id: id.clone(),
-        agent: agent.into(),
-        repo_url: None,
-        repos: Vec::new(),
-        focus: None,
-        branch: Some("ainkrad/test".into()),
-        base: "HEAD".into(),
-        prompt: prompt.into(),
-        attachments: Vec::new(),
-        mode: None,
-        model: None,
-        env: BTreeMap::new(),
-        login: None,
-        github: None,
-        resume: None,
-        branch_prefix: None,
-        notes: false,
-        brief: None,
-    };
-    (id, Down::SessionStart(Box::new(start)))
-}
-
-impl Machine {
-    async fn next(&mut self) -> Up {
-        timeout(Duration::from_secs(10), self.from_machine.recv())
-            .await
-            .expect("the machine went quiet")
-            .unwrap()
-    }
-
-    /// Rows up to and including the next `turn_end`.
-    async fn turn(&mut self) -> Vec<SessionUpdateRow> {
-        let mut rows = Vec::new();
-        loop {
-            match self.next().await {
-                Up::SessionEvents { events, .. } => {
-                    let ended = events
-                        .iter()
-                        .any(|row| matches!(row.update, Update::TurnEnd { .. }));
-                    rows.extend(events);
-                    if ended {
-                        return rows;
-                    }
-                }
-                other => panic!("expected rows, got {other:?}"),
-            }
-        }
-    }
-
-    /// The rows of `id`'s next turn, up to its `turn_end`; fails on another session's failure.
-    async fn turn_of(&mut self, id: &SessionId) -> Vec<SessionUpdateRow> {
-        let mut rows = Vec::new();
-        loop {
-            let frame = self.next().await;
-            if let Some((failed, error)) = failure(frame.clone()) {
-                panic!("{failed} failed: {error}");
-            }
-            if let Up::SessionEvents { session_id, events } = frame
-                && &session_id == id
-            {
-                let ended = events
-                    .iter()
-                    .any(|row| matches!(row.update, Update::TurnEnd { .. }));
-                rows.extend(events.into_iter().filter(|row| {
-                    !matches!(row.update, Update::State { .. } | Update::Gap { .. })
-                }));
-                if ended {
-                    return rows;
-                }
-            }
-        }
-    }
-
-    async fn quiet(&mut self) -> bool {
-        timeout(Duration::from_millis(500), self.from_machine.recv())
-            .await
-            .is_err()
-    }
-}
+#[path = "support/sessions.rs"]
+mod support;
+use support::{Machine, failure, machine, start};
 
 #[tokio::test]
 async fn a_sessions_first_prompt_names_what_was_attached_in_its_row() {
@@ -216,6 +89,49 @@ async fn a_mode_the_agent_lacks_is_skipped_not_fatal() {
     );
 }
 
+/// The agent reports every setting when its mode is set, the model still its default; the model is
+/// set after that, and what the agent answers then has to reach Core too.
+#[tokio::test]
+async fn a_start_says_which_model_it_runs_on() {
+    // Reads rows until one satisfies `found`; the recorded turn then waits on a request.
+    async fn until(machine: &mut Machine, found: impl Fn(&Update) -> bool) {
+        loop {
+            if let Up::SessionEvents { events, .. } = machine.next().await
+                && events.iter().any(|row| found(&row.update))
+            {
+                return;
+            }
+        }
+    }
+    let mut machine = machine(4);
+    let (_, mut frame) = start("claude", "Add a line saying hello to README.md");
+    if let Down::SessionStart(start) = &mut frame {
+        start.mode = Some("default".into());
+        start.model = Some("sonnet".into());
+    }
+    machine.sessions.handle(frame);
+    until(&mut machine, |update| {
+        let Update::Acp(acp) = update else {
+            return false;
+        };
+        let mut options = acp["configOptions"].as_array().into_iter().flatten();
+        options.any(|option| option["id"] == "model" && option["currentValue"] == "sonnet")
+    })
+    .await;
+
+    // A model the agent doesn't offer: the session runs, and says it is on the agent's own.
+    let mut machine = self::machine(4);
+    let (_, mut frame) = start("claude", "Add a line saying hello to README.md");
+    if let Down::SessionStart(start) = &mut frame {
+        start.model = Some("opus-9".into());
+    }
+    machine.sessions.handle(frame);
+    until(&mut machine, |update| {
+        matches!(update, Update::Note { text } if text == "This agent doesn't offer the model opus-9 here: it runs on its own.")
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_start_sent_twice_runs_once() {
     let mut machine = machine(4);
@@ -273,26 +189,26 @@ async fn answers_let_the_turn_go_on() {
     let mut machine = machine(4);
     let (id, frame) = start("claude", "Fix it");
     machine.sessions.handle(frame);
-    let answer = |ask_id: String| Down::SessionAnswer {
+    let answer = |ask_id: String, rule: Option<&str>| Down::SessionAnswer {
         session_id: id.clone(),
         ask_id,
         option_id: "allow".into(),
+        rule: rule.map(str::to_owned),
     };
 
     let first = next_ask(&mut machine).await;
-    machine.sessions.handle(Down::SessionAnswer {
-        session_id: id.clone(),
-        ask_id: "nope".into(),
-        option_id: "allow".into(),
-    });
-    machine.sessions.handle(answer(first.clone()));
+    machine.sessions.handle(answer("nope".into(), None));
+    machine.sessions.handle(answer(first.clone(), None));
     let second = next_ask(&mut machine).await;
     assert_ne!(first, second);
-    machine.sessions.handle(answer(second.clone()));
+    // Answered by the person's own rule: the row says which.
+    machine
+        .sessions
+        .handle(answer(second.clone(), Some("cargo test")));
 
     let rest = machine.turn().await;
     assert!(
-        matches!(&rest[0].update, Update::Answer { ask_id, option_id } if *ask_id == second && option_id == "allow")
+        matches!(&rest[0].update, Update::Answer { ask_id, option_id, rule } if *ask_id == second && option_id == "allow" && rule.as_deref() == Some("cargo test"))
     );
     assert!(
         matches!(&rest.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
@@ -327,21 +243,6 @@ async fn cancel_ends_the_turn_and_the_session_goes_on() {
     assert!(
         matches!(&again.last().unwrap().update, Update::TurnEnd { stop_reason, .. } if stop_reason == "end_turn")
     );
-}
-
-/// A failure arrives as a `state` row, in order with the session's other rows.
-fn failure(frame: Up) -> Option<(SessionId, String)> {
-    let Up::SessionEvents { session_id, events } = frame else {
-        return None;
-    };
-    events.into_iter().find_map(|row| match row.update {
-        Update::State {
-            state: SessionState::Failed,
-            error,
-            ..
-        } => Some((session_id.clone(), error.unwrap_or_default())),
-        _ => None,
-    })
 }
 
 #[tokio::test]
@@ -521,41 +422,6 @@ async fn a_session_isnt_ended_from_its_start_until_core_ends_it() {
     assert!(folder.is_dir());
     m.sessions.handle(Down::SessionEnd { session_id: id });
     assert!(!folder.exists());
-}
-
-/// GitHub is Core's: a session's token sits in its own folder only while it runs, never a
-/// machine-wide one.
-#[tokio::test]
-async fn a_sessions_github_token_is_its_own_and_goes_with_it() {
-    let mut machine = machine(2);
-    let (id, mut frame) = start("codex", "hello");
-    if let Down::SessionStart(start) = &mut frame {
-        start.github = Some(ainkrad_protocol::link::GitHub {
-            token: "gho_core_token_0123456789".into(),
-            ..Default::default()
-        });
-    }
-    machine.sessions.handle(frame);
-    machine.turn().await;
-    let dir = machine._dir.path();
-    let token = dir.join("github").join(id.as_str()).join("token");
-    assert_eq!(
-        std::fs::read_to_string(&token).unwrap(),
-        "gho_core_token_0123456789"
-    );
-    assert!(
-        !dir.join("logins/github").exists(),
-        "no machine-wide GitHub login"
-    );
-
-    machine.sessions.handle(Down::SessionEnd { session_id: id });
-    for _ in 0..100 {
-        if !token.exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("the GitHub token outlived its session");
 }
 
 /// Logins of older versions, kept per agent and a machine-wide GitHub one, go when the machine

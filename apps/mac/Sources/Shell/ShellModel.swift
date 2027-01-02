@@ -2,14 +2,6 @@ import AinkradUI
 import Foundation
 import Observation
 
-/// One thing the shell lists by name: an open question, a running AI Session or a project.
-struct ShellItem: Identifiable, Equatable, Sendable {
-    let id: String
-    let title: String
-    /// The quiet second line: "Harbor · claude · studio".
-    let detail: String
-}
-
 /// The Core link as the top bar's Core icon shows it.
 enum CoreLink: Equatable, Sendable {
     case notConnected, connected, reconnecting, updateCore
@@ -75,8 +67,14 @@ final class ShellModel {
     /// The desktop and the open windows. `route` is the focused window, or `.home` for the desktop. Every launch
     /// starts on the empty desktop: no window comes back.
     var strip = Strip() {
-        didSet { if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } } }
+        didSet {
+            if !names.isEmpty { names = names.filter { strip.openApps.contains($0.key) } }
+            // The offer to undo a moved window ends once the windows are arranged again.
+            if let tileUndo, toast?.id == tileUndo.toast, oldValue.columns != strip.columns { toast = nil }
+        }
     }
+    /// The moved-window toast on show (`tiles`): which window was acted on and the strip its Undo puts back.
+    @ObservationIgnored var tileUndo: (toast: UUID, app: AppWindow, before: Strip)?
     /// The names given to windows (double-click a tab); a window keeps its name until it closes.
     private(set) var names: [AppWindow: String] = [:]
 
@@ -102,6 +100,8 @@ final class ShellModel {
     @ObservationIgnored var stripSize = CGSize.zero
 
     var asks: [ShellItem]?
+    /// How many AI Sessions finished their turn and wait for a look: the desktop says so.
+    var ready = 0
     var running: [ShellItem]?
     var projects: [ShellItem]?
     var hosts: [ShellItem]?
@@ -117,12 +117,16 @@ final class ShellModel {
     private(set) var addMachineRequest = 0
     /// Bumped by Add Host…: Hosts answers it by opening its sheet.
     private(set) var addHostRequest = 0
-    /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
-    @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
+    /// Answers an AI Session's open question (its id, the request's id, allow or reject), returning why it failed; set by the app.
+    @ObservationIgnored var answerAsk: (@MainActor (String, String, Bool) async -> String?)?
+    /// The requests whose answer is on its way: one answer each, and their buttons wait.
+    private(set) var answering: Set<String> = []
     /// Makes a terminal at once (false) or opens the New Terminal sheet (true); set by the app.
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
     @ObservationIgnored var openSession: (@MainActor (String) -> Void)?
+    /// Puts one waiting decision in view in Decisions; set by the app.
+    @ObservationIgnored var showDecision: (@MainActor (String) -> Void)?
     /// Opens Machines on one machine's page, or on the map when nil; set by the app. Every "no agent ready" button
     /// goes there, where a machine installs its agents.
     @ObservationIgnored var openMachine: (@MainActor (String?) -> Void)?
@@ -157,7 +161,7 @@ final class ShellModel {
             return
         }
         settingsOpen = false
-        strip.open(window)
+        tiles(acting: window, stays: true) { $0.open(window) }
     }
 
     /// The window `go` shows for `route`: the focused one when it is that app's, else its first open window, else its
@@ -171,11 +175,12 @@ final class ShellModel {
     /// in view, empty until you open something in it.
     func newWindow() {
         guard !locked, !modalOpen else { return }
-        guard route.hasWindows else { return say("New Window works in Terminals and AI Sessions") }
+        guard route.hasWindows else { return say("New Tile works in Terminals and AI Sessions") }
         settingsOpen = false
         launcherOpen = false
         openMenu = nil
-        strip.open(strip.newWindow(of: route))
+        let window = strip.newWindow(of: route)
+        tiles(acting: window, stays: true) { $0.open(window) }
     }
 
     /// ⌘,: opens Settings, or closes them when they are already in front (the overlay, or their focused window).
@@ -189,10 +194,10 @@ final class ShellModel {
         }
     }
 
-    /// The overlay's "Open in a window": Settings move onto the strip this once.
+    /// The overlay's "Open in a tile": Settings move onto the strip this once.
     func openSettingsWindow() {
         settingsOpen = false
-        strip.open(AppWindow(.settings))
+        tiles(acting: AppWindow(.settings), stays: true) { $0.open(AppWindow(.settings)) }
     }
 
     /// The Settings window's "Show over the screen": Settings leave the strip and open as the overlay this once.
@@ -240,37 +245,22 @@ final class ShellModel {
     func focusNext(_ delta: Int) { arrange { $0.focusNext(delta) } }
 
     /// ⌘R: the focused window's next width.
-    func cycleWidth() { arrange { $0.cycleWidth() } }
+    func cycleWidth() { arrangeFocused(stays: true) { strip, _ in strip.cycleWidth() } }
 
     /// ⌃⌘← ⌃⌘→: the focused window moves to the screen before or after; past either end, to a new one.
-    func moveToScreen(_ delta: Int) {
-        guard let app = strip.focused else { return }
-        arrange { $0.moveToScreen(app, by: delta) }
-    }
+    func moveToScreen(_ delta: Int) { arrangeFocused { $0.moveToScreen($1, by: delta) } }
 
     /// ⌥⌘← ⌥⌘→: the focused window one place left or right; a stacked one steps out of its stack on that side.
-    func moveWindow(_ delta: Int) {
-        guard let app = strip.focused else { return }
-        arrange { $0.shift(app, by: delta) }
-    }
+    func moveWindow(_ delta: Int) { arrangeFocused { $0.shift($1, by: delta) } }
 
     /// ⌥⌘↓: the focused window stacks under the window beside it (left, or right for the first).
-    func stackWindow() {
-        guard let app = strip.focused else { return }
-        arrange { $0.stackBeside(app) }
-    }
+    func stackWindow() { arrangeFocused { $0.stackBeside($1) } }
 
     /// ⌥⌘↑: the focused window leaves its stack for a column of its own, just right of it.
-    func unstackWindow() {
-        guard let app = strip.focused else { return }
-        arrange { $0.unstack(app) }
-    }
+    func unstackWindow() { arrangeFocused { $0.unstack($1) } }
 
     /// ⌃⌘N: the focused window gets a screen of its own, at the end.
-    func moveToNewScreen() {
-        guard let app = strip.focused else { return }
-        arrange { $0.moveToNewScreen(app) }
-    }
+    func moveToNewScreen() { arrangeFocused { $0.moveToNewScreen($1) } }
 
     /// ⌥⇧⌘M, A, N, C: a status menu of the top bar, or closes it.
     func toggleMenu(_ menu: StatusMenu) {
@@ -279,9 +269,12 @@ final class ShellModel {
     }
 
     /// ⌘/: Settings at their Keyboard page.
-    func showKeyboardShortcuts() {
-        settings.open(.keyboard)
-        go(.settings)
+    func showKeyboardShortcuts() { showSettings(.keyboard) }
+
+    /// Opens Settings on a page; already up as the overlay, only the page changes.
+    func showSettings(_ page: SettingsPage, tab: SettingsTab? = nil) {
+        settings.open(page, tab: tab)
+        if !settingsOpen { go(.settings) }
     }
 
     /// Every command, from the menu bar, the keys (`ShellKeys`) or the launcher.
@@ -375,10 +368,12 @@ final class ShellModel {
     func endDrag() {
         defer { drag = nil }
         guard let drag, let target = dropTarget else { return }
-        switch target.action {
-        case .move(let index): strip.move(drag.app, to: index)
-        case .stack(let index): strip.stack(drag.app, onto: index)
-        case .newScreen: strip.moveToNewScreen(drag.app)
+        tiles(acting: drag.app) { strip in
+            switch target.action {
+            case .move(let index): strip.move(drag.app, to: index)
+            case .stack(let index): strip.stack(drag.app, onto: index)
+            case .newScreen: strip.moveToNewScreen(drag.app)
+            }
         }
     }
 
@@ -389,15 +384,23 @@ final class ShellModel {
         openMenu = nil
     }
 
+    /// `arrange` for a command on the focused window.
+    private func arrangeFocused(stays: Bool = false, _ change: (inout Strip, AppWindow) -> Void) {
+        guard stripInFront, let app = strip.focused else { return }
+        tiles(acting: app, stays: stays) { change(&$0, app) }
+        openMenu = nil
+    }
+
     func perform(_ action: ShellAction) {
         launcherOpen = false
         switch action {
-        case .newSession:
-            // AI Sessions picks this up and shows its start screen with the cursor in the box.
+        case .newSession, .newSessionAdvanced:
+            // AI Sessions picks this up and shows its start screen with the cursor in the box. The advanced item
+            // opens it too: the start screen is where every choice is (project, branch, machine, agent, account,
+            // mode, model), and the item answered "isn't built yet" (2027-01-01 walk).
             newSessionRequest += 1
             newSessionWindow = window(for: .sessions)
             go(.sessions)
-        case .newSessionAdvanced: say("New AI Session (advanced) isn't built yet")
         case .addMachine:
             addMachineRequest += 1
             go(.machines)
@@ -413,14 +416,17 @@ final class ShellModel {
         case .addHost:
             addHostRequest += 1
             go(.hosts)
-        case .answer(let id, let allow):
-            // The bell drops it at once; the list then follows Core's updates.
-            asks?.removeAll { $0.id == id }
+        case .answer(let id, let request, let allow):
+            let key = SessionsModel.askKey(id, request)
+            guard answering.insert(key).inserted else { return }
             Task {
-                if let problem = await answerAsk?(id, allow) {
+                defer { answering.remove(key) }
+                if let problem = await answerAsk?(id, request, allow) {
                     toast = ToastItem(problem, kind: .info)
                 } else {
-                    say(allow ? "Allowed once" : "Rejected")
+                    // Only an answer that went out takes the row off: a refused or failed one still waits.
+                    asks?.removeAll { $0.id == id && $0.request == request }
+                    say(allow ? "Allowed once" : "Denied")
                 }
             }
         case .openSession(let id):
@@ -430,10 +436,14 @@ final class ShellModel {
                 launcherOpen = false
                 openMenu = nil
                 settingsOpen = false
-                strip.open(window(for: .sessions), from: AppWindow(.projects))
+                let target = window(for: .sessions)
+                tiles(acting: target, stays: true) { $0.open(target, from: AppWindow(.projects)) }
             } else {
                 go(.sessions)
             }
+        case .openDecision(let id):
+            showDecision?(id)
+            go(.decisions)
         case .connectHost(let id):
             // Connecting opens the terminal in Terminals: Hosts never comes in front on the way.
             connectHost?(id)

@@ -48,11 +48,12 @@ enum TerminalMenus {
                     model.toggleRail()
                 })
         }
-        if !done, !model.narrow {
+        if !done {
             items.append(
-                CoreDropdownItem(model.splitTitle, symbol: "rectangle.split.2x1", note: TerminalKey.split.keys) {
-                    model.toggleSplit()
-                })
+                CoreDropdownItem(
+                    model.splitTitle, symbol: "rectangle.split.2x1", enabled: !model.narrow,
+                    note: model.narrow ? "Window too narrow" : TerminalKey.split.keys
+                ) { model.toggleSplit() })
         }
         if t.path != nil {
             items.append(CoreDropdownItem("Copy Folder Path", symbol: "doc.on.doc") { model.copyFolderPath(t.id) })
@@ -117,7 +118,8 @@ struct TerminalMenuState: Equatable {
 
     @MainActor init(_ model: TerminalsModel, open: Bool) {
         self.open = open
-        splitTitle = model.splitTitle
+        // A menu bar item has no note: its title says why it is off.
+        splitTitle = model.splitOffReason.map { "\(model.splitTitle) (\($0))" } ?? model.splitTitle
         focusTitle = model.focusTitle
         splitEnabled = open && (model.splitID != nil || model.canSplit)
     }
@@ -148,6 +150,15 @@ enum TerminalKey {
 }
 
 extension TerminalsModel {
+    /// Why Split in Two is off, for the menu bar; nil when it is on, or when a split is there to close.
+    fileprivate var splitOffReason: String? {
+        guard splitID == nil else { return nil }
+        guard let state = item(openID)?.state else { return "No Terminal Open" }
+        if narrow { return "Window Too Narrow" }
+        if state.isEnded { return "Terminal Ended" }
+        return state.isRunning ? nil : "Machine Offline"
+    }
+
     // The titles of the toggles, wherever they show (the header's •••, its icons' help, the menu bar).
     var splitTitle: String { splitID == nil ? "Split in Two" : "Close the Split" }
     var focusTitle: String { focus ? "Leave Focus" : "Enter Focus" }

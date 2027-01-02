@@ -10,11 +10,15 @@ final class DecisionsModel {
     let stores: CoreStores
     @ObservationIgnored let connection: @MainActor () -> CoreConnection?
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Shows the Decisions window; set by the app.
+    @ObservationIgnored var bringToFront: @MainActor () -> Void = {}
 
     /// How far Core may go by itself: paused, away, the day's limits for models. Nil until Core said.
     private(set) var autonomy: Autonomy?
     /// The person came back from Away just now: what happened meanwhile, until they close it.
     var back: AwayStretch?
+    /// When they were last said to be back, for the idle rule.
+    @ObservationIgnored private(set) var backAt: Date?
     /// The Trust column shows the types, or the catalog of models.
     var side = DecisionsSide.trust
     /// The model being added or changed.
@@ -24,6 +28,8 @@ final class DecisionsModel {
     var decideFailed: String?
     /// A model is being tried or tested: one call to it at a time.
     var asking = false
+    /// The model in the sheet is being asked its test question (`asking` is true then too).
+    var testing = false
     var query = ""
     /// The waiting decision shown in full; the first one when it is nil or gone.
     var selection: String?
@@ -35,6 +41,8 @@ final class DecisionsModel {
     var promoting: DecisionKind?
     /// A blind answer just given: it stays in view to show whether Ainkrad picked the same.
     private(set) var revealed: CoreDecision?
+    /// The screen shows both columns, set from its width: the tab then hides nothing.
+    var wide = false
     /// The narrow layout's tab.
     var tab = DecisionsTab.forYou {
         // The models are out of view with the Trust tab: ⌘N is a new session again.
@@ -71,8 +79,34 @@ final class DecisionsModel {
         return (revealed.map { [$0] } ?? []) + open
     }
 
+    /// How many wait for an answer: a blind check just answered stays in view, but waits for nothing.
+    var waitingCount: Int { waiting.count { $0.open } }
+
     /// The waiting decision shown in full.
     var current: CoreDecision? { waiting.first { $0.id == selection } ?? waiting.first }
+
+    /// Puts one waiting decision in view, whatever was open last: "Open Decisions" on a session that waited landed
+    /// on the models catalog, the waiting item behind another tab (2027-01-01 walk).
+    func show(_ id: String) {
+        selection = id
+        tab = .forYou
+    }
+
+    /// Puts one type's trust in view, its evidence open.
+    func show(kind: String) {
+        (tab, side, evidence) = (.trust, .trust, kind)
+    }
+
+    /// What waits on the person: the AI Sessions that need them, and the decisions that wait beside those. A
+    /// session's own request is counted once, as its session ("Nothing waits for you" stood beside a bell that
+    /// said "1 needs you").
+    var needing: (sessions: Int, decisions: Int) {
+        let sessions = Set(stores.sessions.records.filter(\.needsYou).map(\.id))
+        let decisions = waiting.count {
+            $0.open && !($0.kind == DecisionWords.permission && $0.subject.map(sessions.contains) == true)
+        }
+        return (sessions.count, decisions)
+    }
 
     /// The decision in view is the blind answer just given.
     var revealedInView: Bool { revealed != nil && current?.id == revealed?.id }
@@ -95,29 +129,9 @@ final class DecisionsModel {
         return words.contains { $0.localizedCaseInsensitiveContains(query) }
     }
 
-    /// The lesson a `brain.keep` decision is about, while Core lists it.
-    func suggestion(of decision: CoreDecision) -> BrainSuggestion? {
-        decision.kind == DecisionWords.keep ? decision.subject.flatMap { stores.suggestions[$0] } : nil
-    }
-
-    /// What a decision is about, as the person named it: the AI Session's title, or the lesson's sentence.
-    func subject(of decision: CoreDecision) -> String {
-        if decision.kind == DecisionWords.keep { return suggestion(of: decision)?.body ?? "a lesson" }
-        return decision.subject.flatMap { stores.sessions[$0]?.title } ?? "an AI Session"
-    }
-
-    /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is. A held session's machine is
-    /// left out: until its questions are answered it is only Ainkrad's pick, which a blind check hides.
-    func context(of decision: CoreDecision) -> String {
-        if let suggestion = suggestion(of: decision) {
-            return [suggestion.projectId.flatMap { stores.projects[$0]?.name }, DecisionWords.signal(of: suggestion)]
-                .compactMap(\.self).joined(separator: " · ")
-        }
-        guard let session = decision.subject.flatMap({ stores.sessions[$0] }) else { return "" }
-        let machine = stores.held(session.id) ? nil : stores.runners[session.runnerId]?.name
-        return [stores.projects[session.projectId]?.name, session.agent, machine.map { "on \($0)" }]
-            .compactMap(\.self).joined(separator: " · ")
-    }
+    func suggestion(of decision: CoreDecision) -> BrainSuggestion? { stores.suggestion(of: decision) }
+    func subject(of decision: CoreDecision) -> String { stores.subject(of: decision) }
+    func context(of decision: CoreDecision) -> String { stores.context(of: decision) }
 
     // MARK: Core
 
@@ -150,15 +164,20 @@ final class DecisionsModel {
 
     /// Core's word on autonomy. Coming back from Away opens the summary of what happened meanwhile.
     func took(_ next: Autonomy, at now: Date = .now) {
-        if let since = autonomy?.awaySince, autonomy?.away == true, !next.away {
-            back = AwayStretch(since: since, until: now)
+        if autonomy?.away == true, !next.away {
+            backAt = now
+            if let since = autonomy?.awaySince { back = AwayStretch(since: since, until: now) }
         }
+        // Away again: the welcome is over ("Welcome back" stood above "You're away").
+        if next.away { back = nil }
         autonomy = next
         takes += 1
     }
 
-    /// Sends the person's choice. A blind answer stays in view until [`dismiss`].
-    func answer(_ decision: CoreDecision, with candidate: String) {
+    /// Sends the person's choice. A blind answer stays in view until [`dismiss`]; given `inPlace` (outside
+    /// Decisions, on a session's card), a toast says whether Ainkrad picked the same, with the way to the why.
+    func answer(_ decision: CoreDecision, with candidate: String, inPlace: Bool = false) {
+        guard DecisionWords.sessionToAnswerIn(decision) == nil else { return }
         // One answer per decision: a second key press while the first is on its way is dropped.
         guard answering.insert(decision.id).inserted else { return }
         send("Couldn't send your answer") { core in
@@ -169,6 +188,8 @@ final class DecisionsModel {
             self.stores.decisions.upsert(answered)
             if decision.asked == .suggest {
                 self.selection = nil
+            } else if inPlace {
+                self.tell(answered)
             } else {
                 self.revealed = answered
                 self.selection = answered.id
@@ -178,9 +199,27 @@ final class DecisionsModel {
         }
     }
 
+    /// After a blind answer given outside Decisions: a toast says whether Ainkrad picked the same, and leads to the
+    /// why.
+    private func tell(_ answered: CoreDecision) {
+        let why = ToastAction.custom("See Why") { [weak self] in
+            self?.revealed = answered
+            self?.show(answered.id)
+            self?.bringToFront()
+        }
+        showToast(ToastItem(DecisionWords.reveal(answered), kind: .info, action: why))
+    }
+
+    /// When another decision came into view, under the keys and the pointer.
+    @ObservationIgnored private var changedAt = Date.distantPast
+
+    func inViewChanged() { changedAt = .now }
+
     /// Accepts Ainkrad's pick of the decision in view, when it was shown.
     func acceptPick() {
-        guard let decision = current, decision.open, decision.asked == .suggest, let pick = decision.pick else {
+        guard Settle.passed(since: changedAt), let decision = current, decision.open, decision.asked == .suggest,
+            let pick = decision.pick
+        else {
             return
         }
         answer(decision, with: pick)
@@ -188,7 +227,7 @@ final class DecisionsModel {
 
     /// Answers the decision in view with its `number`th usable option, counted from 1.
     func choose(_ number: Int) {
-        guard let decision = current, decision.open else { return }
+        guard Settle.passed(since: changedAt), let decision = current, decision.open else { return }
         let options = DecisionWords.options(of: decision)
         if options.indices.contains(number - 1) { answer(decision, with: options[number - 1].id) }
     }
@@ -276,10 +315,37 @@ final class DecisionsModel {
 }
 
 extension CoreStores {
+    /// The lesson a `brain.keep` decision is about, while Core lists it.
+    func suggestion(of decision: CoreDecision) -> BrainSuggestion? {
+        decision.kind == DecisionWords.keep ? decision.subject.flatMap { suggestions[$0] } : nil
+    }
+
+    /// What a decision is about, as the person named it: the AI Session's title, or the lesson's sentence.
+    func subject(of decision: CoreDecision) -> String {
+        if decision.kind == DecisionWords.keep { return suggestion(of: decision)?.body ?? "a lesson" }
+        return decision.subject.flatMap { sessions[$0]?.title } ?? "an AI Session"
+    }
+
+    /// "Northwind Atlas · claude · on build-box": where the decision's AI Session is. A held session's machine is
+    /// left out: until its questions are answered it is only Ainkrad's pick, which a blind check hides.
+    func context(of decision: CoreDecision) -> String {
+        if let suggestion = suggestion(of: decision) {
+            return [suggestion.projectId.flatMap { projects[$0]?.name }, DecisionWords.signal(of: suggestion)]
+                .compactMap(\.self).joined(separator: " · ")
+        }
+        guard let session = decision.subject.flatMap({ sessions[$0] }) else { return "" }
+        let machine = held(session.id) ? nil : runners[session.runnerId]?.name
+        return [projects[session.projectId]?.name, session.agent, machine.map { "on \($0)" }]
+            .compactMap(\.self).joined(separator: " · ")
+    }
+
     /// A decision about this AI Session waits for the person, so its start is held and its machine and account are
     /// still open.
-    func held(_ session: String) -> Bool {
-        decisions.records.contains { $0.open && $0.subject == session && $0.asked != .spot }
+    func held(_ session: String) -> Bool { holding(session) != nil }
+
+    /// The waiting decision that holds this AI Session's start: the oldest, as Decisions lists them.
+    func holding(_ session: String) -> CoreDecision? {
+        decisions.records.filter { $0.open && $0.subject == session && $0.asked != .spot }.min { $0.at < $1.at }
     }
 }
 

@@ -13,6 +13,10 @@ private let symbolColumn: CGFloat = 16
 struct SessionPanel: View {
     let session: Session
     let tab: SidePanel
+    /// It stands in the conversation's place: the way back leads, and there is no separate close.
+    var full = false
+    /// The "it asks" notice above has the way back already.
+    var noticeAbove = false
     @Environment(SessionsModel.self) private var model
     /// Settings → AI Sessions → Show tokens and cost: off, the Usage tab is left out.
     @AppStorage(Prefs.showUsage) private var showUsage: Bool
@@ -22,6 +26,10 @@ struct SessionPanel: View {
         let tab = !showUsage && self.tab == .usage ? .changes : self.tab
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
+                if full, !noticeAbove {
+                    BackToConversation()
+                    Spacer(minLength: 0)
+                }
                 let tabs = SidePanel.allCases.filter { showUsage || $0 != .usage }
                 // A narrow panel cut every tab to "Chan…": then one picker names the tab shown.
                 ViewThatFits(in: .horizontal) {
@@ -38,17 +46,27 @@ struct SessionPanel: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
+                if !full {
+                    Spacer(minLength: 0)
+                    CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
+                }
             }
-            switch tab {
-            // A terminal scrolls itself.
-            case .terminal: SessionTerminalTab(session: session)
-            case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits ?? []) }
-            case .plan: scrolled { PlanTab(plan: timeline?.plan ?? []) }
-            case .files: scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
-            case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
+            // No crossfade between tabs: the old one's text showed through the new one (2027-01-01 walk).
+            Group {
+                switch tab {
+                // A terminal scrolls itself.
+                case .terminal: SessionTerminalTab(session: session)
+                case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
+                case .plan:
+                    let plan = SessionPlan(timeline)
+                    // Keyed by request: one plan's end in view never counts for the next one's.
+                    scrolled { PlanTab(plan: plan) }.id(SessionsModel.askKey(session.id, plan.waitingAsk ?? ""))
+                case .files:
+                    scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
+                case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
+                }
             }
+            .transition(.identity)
         }
         .padding(Space.s3)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -77,6 +95,10 @@ private struct ChangesTab: View {
                 CoreIconButton(symbol: "arrow.clockwise", label: "Check the changes again") {
                     Task { await model.loadChanges(session.id) }
                 }
+            }
+            if let github = session.githubAccess {
+                Text(github).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             switch model.changes[session.id] {
             case nil:
@@ -169,43 +191,6 @@ private struct FileChange: View {
     }
 }
 
-/// The agent's plan, each step with a square check.
-private struct PlanTab: View {
-    let plan: [SessionTimeline.PlanEntry]
-    @Environment(\.corePalette) private var palette
-
-    var body: some View {
-        if plan.isEmpty {
-            Text("No plan yet. Start in Plan first mode, or ask it to plan, and its steps show here.")
-                .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-        } else {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                Text("\(plan.count { $0.status == .completed }) of \(plan.count) done")
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-                ForEach(Array(plan.enumerated()), id: \.offset) { _, entry in
-                    HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
-                        Image(systemName: symbol(entry.status))
-                            .foregroundStyle(entry.status == .completed ? palette.tone(.positive) : GlassInk.tertiary)
-                        Text(entry.content)
-                            .foregroundStyle(entry.status == .completed ? GlassInk.tertiary : GlassInk.primary)
-                            .strikethrough(entry.status == .completed)
-                            .fontWeight(entry.status == .inProgress ? .semibold : .regular)
-                    }
-                    .coreFont(size: MacTextSize.body)
-                }
-            }
-        }
-    }
-
-    private func symbol(_ status: SessionTimeline.PlanStatus) -> String {
-        switch status {
-        case .completed: "checkmark.square.fill"
-        case .inProgress: "square.dotted"
-        case .pending: "square"
-        }
-    }
-}
-
 /// The files it read, edited or searched, newest last; a click copies the path.
 struct FilesTab: View {
     let steps: [SessionTimeline.Step]
@@ -292,12 +277,29 @@ private struct UsageTab: View {
                         .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 }
             }
-            if let name = timeline?.setting("model")?.current?.name { Row(title: "Model", value: name) }
+            if let option = timeline?.setting("model"), let current = option.current {
+                Row(title: "Model", value: ModelMenu.running(MenuChoice(current)))
+                // Only a session that changed its model says what each one used: with one, the totals below say it.
+                if let used = timeline?.modelUse, used.count > 1 {
+                    ForEach(used, id: \.model) { use in
+                        let choice = option.options.first { $0.value == use.model }
+                        Row(
+                            title: choice.map { ModelMenu.running(MenuChoice($0)) } ?? use.model,
+                            value: "\(use.input.formatted()) in · \(use.output.formatted()) out"
+                        )
+                        .padding(.leading, Space.s3)
+                    }
+                }
+            }
             if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
-            Row(title: "Tokens in", value: session.usage.input.formatted())
-            Row(title: "Tokens out", value: session.usage.output.formatted())
-            if let cached = session.usage.cached, cached > 0 {
-                Row(title: "Tokens from cache", value: cached.formatted())
+            // The agent reports its tokens when a turn ends: before that there is no count, and "0" would be a wrong one.
+            if let words = session.tokenWords {
+                VStack(alignment: .leading, spacing: Space.s1) {
+                    Row(title: "Tokens", value: words.total)
+                    Text(words.note).coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
+                }
+            } else {
+                Row(title: "Tokens", value: "Counted when a turn ends")
             }
             if let cost = session.usage.costUsd ?? timeline?.usage?.cost {
                 if model.stores.onPlan(session) {

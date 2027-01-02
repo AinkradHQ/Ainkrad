@@ -14,6 +14,7 @@ extension HostsModel {
             windows.frontTerminals.open(id)
             shell.go(.terminals)
         }
+        hosts.openingSize = { [windows] in windows.frontTerminals.openingSize }
         // Install on Host… runs in a plain shell, where a password prompt can be answered.
         hosts.runInTerminal = { [shell, windows] command, machine, title in
             let terminals = windows.frontTerminals

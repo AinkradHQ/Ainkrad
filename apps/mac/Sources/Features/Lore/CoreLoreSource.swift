@@ -111,7 +111,7 @@ final class CoreLoreSource: LoreSource, CoreSourced {
         try await connection().noteVersions(id).map { v in
             NoteVersion(
                 n: v.n, kind: NoteVersion.Kind(rawValue: v.kind.rawValue) ?? .edited, at: v.at, device: v.device,
-                wordsAdded: v.wordsAdded, wordsRemoved: v.wordsRemoved)
+                wordsAdded: v.wordsAdded, wordsRemoved: v.wordsRemoved, sessionID: v.sessionId)
         }
     }
 

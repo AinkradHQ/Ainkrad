@@ -24,6 +24,31 @@ enum ModeKind: Equatable {
             self = .other
         }
     }
+
+    /// Its place in a menu: by how much it may do without asking.
+    var order: Int {
+        switch self {
+        case .plan: 0
+        case .read: 1
+        case .manual: 2
+        case .other: 3
+        case .edit: 4
+        case .auto: 5
+        case .bypass: 6
+        }
+    }
+
+    /// Our name for it; nil where only the agent's own name says what it is.
+    var word: String? {
+        switch self {
+        case .plan: "Plan"
+        case .manual: "Manual"
+        case .edit: "Accept edits"
+        case .auto: "Auto"
+        case .bypass: "Bypass permissions"
+        case .read, .other: nil
+        }
+    }
 }
 
 /// The icon for one of an agent's modes. The modes and their names come from the agent; only the picture is ours.
@@ -53,6 +78,21 @@ enum ModeWords {
         case .read, .other: nil
         }
     }
+
+    /// What an agent without modes does before it acts, as its machine says (`AgentInfo.asks`); nil when the machine
+    /// can't tell. An empty "Default" menu said nothing, and OpenCode then ran every command unasked (2027-01-01 walk).
+    static func asking(_ asks: Bool?) -> (symbol: String, title: String, help: String)? {
+        switch asks {
+        case true?:
+            (
+                ModeSymbol.of("ask"), "Asks first",
+                "Asks before edits, commands and steps outside its folder. This agent has no other modes."
+            )
+        case false?:
+            (ModeSymbol.of("bypass"), "Bypass", "Runs everything without asking: this agent can’t ask on this machine.")
+        case nil: nil
+        }
+    }
 }
 
 extension CoreError {
@@ -78,6 +118,12 @@ extension Error {
 
 /// A machine's error, said as one sentence a person can act on. The raw text stays available as the detail.
 enum PlainError {
+    /// The repo (`owner/name`) a session couldn't start in because nobody pushed to it, from the machine's words.
+    static func emptyRepo(_ raw: String?) -> String? {
+        guard let raw, let end = raw.range(of: " has no commits yet") else { return nil }
+        return String(raw[..<end.lowerBound])
+    }
+
     static func sentence(_ raw: String?) -> String {
         guard let raw, !raw.isEmpty else { return "It stopped with an error." }
         let text = raw.lowercased()

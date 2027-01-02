@@ -52,12 +52,21 @@ pub struct Device {
     pub slots: Option<i32>,
     /// A machine's memory in MB, from its last hello.
     pub memory_mb: Option<i32>,
+    /// The tools a machine found on its `PATH`, from its last hello: `[String]`.
+    pub tools: Option<serde_json::Value>,
+    /// It takes a new GitHub token while a session runs, from its last hello; older machines
+    /// don't say.
+    pub renews_github: Option<bool>,
     pub last_seen_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
     /// The API a machine speaks, from its last hello; older machines don't say (API 1).
     pub api: Option<i32>,
     /// How a machine's update is going: `MachineUpdate`, from the machine.
     pub update_state: Option<serde_json::Value>,
+    /// The memory a new process could still get there, from its last heartbeat.
+    pub free_memory_mb: Option<i32>,
+    /// It is short of memory, from its last heartbeat.
+    pub low_memory: Option<bool>,
     /// When Core last asked the machine to clean its old workspaces ([`crate::machine_clean`]).
     pub cleaned_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -94,6 +103,14 @@ impl Device {
             version: self.version.clone(),
             slots: self.slots.and_then(|n| u32::try_from(n).ok()),
             memory_mb: self.memory_mb.and_then(|n| u64::try_from(n).ok()),
+            tools: self
+                .tools
+                .clone()
+                .and_then(|tools| serde_json::from_value(tools).ok()),
+            // Only a live machine's memory is known.
+            free_memory_mb: (self.free_memory_mb.filter(|_| online))
+                .and_then(|mb| u64::try_from(mb).ok()),
+            low_memory: online && self.low_memory == Some(true),
             last_seen_at: self.last_seen_at,
             outdated: self.outdated(),
             update: self

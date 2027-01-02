@@ -59,6 +59,11 @@ final class TerminalsModel {
     @ObservationIgnored var notifyBell: (TerminalBell) -> Void = { _ in }
     /// Whether the Terminals app is in front and Ainkrad is active; set by the app.
     @ObservationIgnored var inFront: () -> Bool = { false }
+    /// Whether its window has its screen to itself (`Strip.isAlone`); set by the app.
+    @ObservationIgnored var aloneOnScreen: () -> Bool = { true }
+    /// The Terminals screen's size and style while it has shown: what a new terminal's size is worked out from.
+    @ObservationIgnored var screenSize = CGSize.zero
+    @ObservationIgnored var style = TerminalStyle()
     /// Opens a machine in Machines; set by the app.
     @ObservationIgnored var showMachine: (String) -> Void = { _ in }
     /// Brings the Terminals app forward; set by the app.
@@ -97,8 +102,12 @@ final class TerminalsModel {
     var creating = false
     /// The window is 640 wide or so: no split.
     var narrow = false { didSet { if narrow, splitID != nil { toggleSplit() } } }
+    /// Who each shell belongs to, one for every window (`AppWindows` hands it to the other models).
+    @ObservationIgnored var shells = PanelShells()
     /// Terminals popped out of an AI Session's panel: the panel doesn't take them back.
-    var poppedOut: Set<String> = []
+    var poppedOut: Set<String> { shells.poppedOut }
+    /// This window's side panel is closed: a shell still being made for it isn't kept by it.
+    @ObservationIgnored var panelClosed = false
 
     @ObservationIgnored private var links: [TerminalPlace: [String: TerminalLink]] = [:]
     @ObservationIgnored private var hintTimer: Task<Void, Never>?
@@ -106,6 +115,8 @@ final class TerminalsModel {
     /// AI Sessions whose Terminal tab already asked for a terminal, and those whose terminal is being made.
     @ObservationIgnored var askedPanel: Set<String> = []
     @ObservationIgnored var makingPanel: Set<String> = []
+    /// The room the side panel's screen has: a shell it starts opens at that size, as one made in Terminals does.
+    @ObservationIgnored var panelWell = CGSize.zero
 
     init(stores: CoreStores, defaults: UserDefaults = .standard, core: @escaping () -> CoreConnection?) {
         self.stores = stores
@@ -194,6 +205,7 @@ final class TerminalsModel {
 
     /// The screen's link for a terminal in a place, started on first use. A finished terminal's screen keeps its output.
     func link(_ id: String, in place: TerminalPlace = .app) -> TerminalLink? {
+        if place == .panel, !poppedOut.contains(id) { shells.hold(id, by: self) }
         if let link = links[place]?[id] { return link }
         guard let core = core(), place == .app || !poppedOut.contains(id) else { return nil }
         // A terminal on this Mac's own machine types and draws through it directly, not across the internet and back.
@@ -223,6 +235,7 @@ final class TerminalsModel {
     /// (and can close them when idle); back in view they carry on. An ended one's link goes.
     private func restLinks() {
         let shown = Set([openID, splitID].compactMap { $0 })
+        shells.show(shown, in: self)
         for (id, link) in links[.app] ?? [:] {
             if shown.contains(id) {
                 link.wake()
@@ -243,6 +256,7 @@ final class TerminalsModel {
     /// Its window closed (a second Terminals or AI Sessions window): every screen there lets go; the terminals keep
     /// running.
     func dropScreens() {
+        shells.show([], in: self)
         for (place, byID) in links { for id in byID.keys { drop(id, from: place) } }
     }
 
@@ -297,7 +311,7 @@ final class TerminalsModel {
     func open(_ id: String, fromList: Bool = true) {
         if fromList {
             if Prefs.hideRailOnOpen.read(defaults) { railHidden = true }
-            if Prefs.startInFocus.read(defaults), !focus { setFocus(true) }
+            if opensInFocus, !focus { setFocus(true) }
         }
         bells[id] = nil
         if splitID == id { splitID = nil }
@@ -305,6 +319,25 @@ final class TerminalsModel {
         paneID = id
         selection = id
         renaming = nil
+    }
+
+    /// The terminal opened next shows in Focus: it is on already, or Settings ask and the window is alone.
+    private var opensInFocus: Bool { focus || Prefs.startInFocus.read(defaults) && aloneOnScreen() }
+
+    /// The grid the next terminal's well will fit, so its shell draws its first prompt at that width. Before the
+    /// screen has shown, the usual size; the screen's own size follows once it does.
+    var openingSize: (cols: Int, rows: Int) {
+        guard screenSize.width > 0 else { return TerminalMetrics.openSize }
+        let well = TerminalOpenView.wellSize(
+            screen: screenSize, focus: opensInFocus,
+            rail: !(railHidden || Prefs.hideRailOnOpen.read(defaults)), split: splitID != nil)
+        return grid(fitting: well) ?? TerminalMetrics.openSize
+    }
+
+    /// The columns and rows a well of this size fits, or nil when it is too small to be a real one.
+    func grid(fitting well: CGSize) -> (cols: Int, rows: Int)? {
+        let grid = TerminalSurface.grid(well: well, style: style)
+        return grid.cols >= TerminalLink.leastCols && grid.rows >= TerminalLink.leastRows ? grid : nil
     }
 
     /// ⌘1…⌘9 and the rail: shows that terminal; in a split, in the pane that has focus.

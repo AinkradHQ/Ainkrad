@@ -31,7 +31,7 @@ struct SessionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: Space.s3) {
-                StatusDot(color: palette.tone(session.state.tone))
+                StatusDot(color: palette.tone(session.phase.tone))
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - Self.dotDrop }
                 VStack(alignment: .leading, spacing: Self.lineGap) {
                     Text(session.title).coreFont(size: MacTextSize.body, weight: .semibold)
@@ -54,21 +54,30 @@ struct SessionRow: View {
         .animation(Motion.out(Motion.hover), value: hover)
         .help(session.title)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(session.title), \(session.state.label)")
+        .accessibilityLabel("\(session.title), \(session.phaseLabel)")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 
+    /// Why it is under "Needs you" when it neither asks nor broke: its start waits for a decision.
+    private var waits: String {
+        model.stores.held(session.id) ? "Waits for your decision before it starts" : "Asks you something"
+    }
+
     @ViewBuilder private var detail: some View {
+        // One task started on several agents gives rows with one title until each agent names its own: the agent
+        // leads the line then, as the only thing that tells them apart (2027-01-01 walk).
+        let agent = model.sharesTitle(session) ? "\(model.agentName(session)) · " : ""
         if inNeedsYou {
             // The project in the caution tone, then what it asks: the reason to open it, before opening it.
             (Text(projectName ?? "Other project").foregroundStyle(palette.tone(.caution)).fontWeight(.medium)
-                + Text(" · " + (session.askSummary ?? "Asks you something")).foregroundStyle(GlassInk.secondary))
+                + Text(" · \(agent)" + (session.needLine ?? model.guardNote(session) ?? waits))
+                .foregroundStyle(GlassInk.secondary))
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 let usage =
                     showUsage ? session.usageLine(cost: !model.stores.onPlan(session)).map { " · \($0)" } ?? "" : ""
-                Text("\(lastAction ?? session.state.label) · \(Self.ago(session.updatedAt, now: context.date))\(usage)")
-                    .foregroundStyle(GlassInk.secondary)
+                let age = Self.ago(session.updatedAt, now: context.date)
+                Text("\(agent)\(lastAction ?? session.phaseLabel) · \(age)\(usage)").foregroundStyle(GlassInk.secondary)
             }
         }
     }

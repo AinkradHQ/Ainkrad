@@ -29,16 +29,18 @@ extension TerminalsModel {
         draft = NewTerminalDraft(machine: quickMachine?.id ?? machines.first?.id ?? "")
     }
 
-    /// Opens a new terminal at `size`; one you asked for here (`opens`) shows, and its machine becomes "Last used"
-    /// (only once it exists). `made` runs once it exists; the task's value is its id, nil when it failed.
+    /// Opens a new terminal at `size` (by default the one its screen will have); one you asked for here (`opens`)
+    /// shows, and its machine becomes "Last used" (only once it exists). `made` runs once it exists; the task's value
+    /// is its id, nil when it failed.
     @discardableResult
     func create(
         on machineID: String, folder: Components.Schemas.TerminalFolder, title: String? = nil, opens: Bool = true,
-        size: (cols: Int, rows: Int) = TerminalMetrics.openSize, failure: String = "Unable to open a terminal.",
+        size: (cols: Int, rows: Int)? = nil, failure: String = "Unable to open a terminal.",
         made: (@MainActor (String) -> Void)? = nil
     ) -> Task<String?, Never> {
         guard !creating, let core = connected() else { return Task { nil } }
         creating = true
+        let size = size ?? openingSize
         return Task {
             defer { creating = false }
             do throws(CoreError) {

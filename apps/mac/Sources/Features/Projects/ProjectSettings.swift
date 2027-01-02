@@ -27,9 +27,10 @@ struct ProjectSettingsPage: View {
                 } content: {
                     CoreTextField("", placeholder: project.name, text: $name).onSubmit(rename)
                 }
+                ProjectHowSections(project: project)
                 GlassSection(
                     "Repos", sub: "An AI Session gets all of them, side by side, each on its own branch.",
-                    symbol: "shippingbox", hue: .accent, index: 1
+                    symbol: "shippingbox", hue: .accent, index: 3
                 ) {
                     SectionAction("Add Repo…", symbol: "plus") { model.startAddRepo(project) }
                         .help("Add another GitHub repo to this project")
@@ -38,9 +39,10 @@ struct ProjectSettingsPage: View {
                         ForEach(repos, id: \.id) { repo in row(repo, removable: repos.count > 1) }
                     }
                 }
+                ProjectNeedsSections(project: project)
                 GlassSection(
                     "Delete Project", sub: "Its AI Sessions are kept, and its repos stay on GitHub.", symbol: "trash",
-                    hue: .red, index: 2
+                    hue: .red, index: 6
                 ) {
                     Button("Delete Project…") { model.page.deleting = true }
                         .buttonStyle(CoreButtonStyle(.quietDanger, size: .small))
@@ -68,9 +70,10 @@ struct ProjectSettingsPage: View {
     private func row(_ repo: Components.Schemas.ProjectRepo, removable: Bool) -> some View {
         CoreRow(
             repo.name,
-            subtitle: "\(Project.fullName(repo.repoUrl)) · default branch \(repo.defaultBranch ?? "from GitHub")",
+            subtitle: "\(Project.fullName(repo.repoUrl)) · \(ProjectHow.base(of: repo, in: project))",
             symbol: "shippingbox"
         ) {
+            RepoBaseMenu(project: project, repo: repo)
             if removable {
                 Button("Remove…") { model.page.removing = repo }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))

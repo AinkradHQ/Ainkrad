@@ -71,8 +71,8 @@ private struct NowIsland: View {
     var body: some View {
         let sessions = model.sessions(of: project.id).filter { $0.archived != true }
         let need = sessions.filter(\.needsYou)
-        let working = sessions.filter { $0.state.isRunning }
-        let ready = sessions.filter { $0.state == .waiting }
+        let working = sessions.filter { $0.phase == .working }
+        let ready = sessions.filter { $0.phase == .ready }
         let summary = [
             need.isEmpty ? nil : "\(need.count) needs you", working.isEmpty ? nil : "\(working.count) working",
         ]
@@ -88,13 +88,13 @@ private struct NowIsland: View {
                 )
             }
             group("Needs you", need, caution: true) { session in
-                if session.pendingAsk != nil {
-                    AnswerToggle(key: "\(session.id) now")
+                if session.askOnTheBell != nil {
+                    AnswerToggle(session, "now")
                 } else {
-                    Button("Answer…") { model.openSession(session.id) }.buttonStyle(
-                        CoreButtonStyle(.secondary, size: .small)
-                    )
-                    .help("Open it to answer its question")
+                    Button(session.phase == .asks ? "Answer…" : "Open") { model.openSession(session.id) }
+                        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                        .help(
+                            session.phase == .asks ? "Open it to answer its question" : "Open it to see what it needs")
                 }
             }
             group("Working", working, caution: false) { session in
@@ -103,10 +103,13 @@ private struct NowIsland: View {
                 }
             }
             group("Ready to review", ready, caution: false) { session in
-                Button("Review") { model.openSession(session.id) }.buttonStyle(
+                CoreIconButton(symbol: "archivebox", label: "Archive: reviewed, take it off this list") {
+                    Task { await model.archive(session.id) }
+                }
+                Button("Review") { model.reviewSession(session.id) }.buttonStyle(
                     CoreButtonStyle(.secondary, size: .small)
                 )
-                .help("Open it to review what it changed")
+                .help("Open it with what it changed beside it")
             }
         }
     }
@@ -118,19 +121,20 @@ private struct NowIsland: View {
             GroupLabel(title, count: list.count, caution: caution)
             ForEach(list) { session in
                 WorkRow(title: session.title, showsActions: true) {
-                    StatusDot(color: palette.tone(session.state.tone))
+                    StatusDot(color: palette.tone(session.phase.tone))
                 } sub: {
                     VStack(alignment: .leading, spacing: Space.s1) {
                         Text(line(session)).lineLimit(1)
                         if session.state.isRunning { CoreBusyBar().frame(width: Space.s8 * 7) }
-                        if session.state == .waiting, !session.pullRequests.isEmpty {
+                        if session.phase == .ready, !session.pullRequests.isEmpty {
                             PullRequestChips(prs: session.pullRequests, multi: project.repoList.count > 1)
                         }
                     }
                 } actions: {
                     action(session)
                 }
-                .onTapGesture(count: 2) { model.openSession(session.id) }
+                // The whole row opens it: a double click was the only way in besides the small button (2027-01-01 walk).
+                .onTapGesture { model.openSession(session.id) }
                 .task(id: session.id) { if session.state.isRunning { await model.openThread(session.id) } }
                 // Just started here: lit for a moment (C7); Reduce Motion drops the fade, not the light.
                 .background(
@@ -138,7 +142,7 @@ private struct NowIsland: View {
                     in: coreShape(Radius.control)
                 )
                 .animation(reduce ? nil : Motion.out(Motion.ui), value: model.page.fresh)
-                if model.page.answering == "\(session.id) now" {
+                if model.page.answering == AnswerToggle.key(session, "now") {
                     AnswerChoices(session: session, numbered: true).padding(.leading, Space.s6)
                 }
             }
@@ -151,33 +155,18 @@ private struct NowIsland: View {
         let when = SessionRow.ago(s.updatedAt, now: .now)
         let ago = s.needsYou ? "waiting \(BranchWords.span(s.updatedAt))" : when
         // A working row leads with the step it is on, once its thread is loaded (the mockup's live step).
-        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map(StepText.title) : nil
-        return [step, model.stores.agentName(s), where_, s.branch, ago].compactMap { $0 }.joined(separator: " · ")
+        let step = s.state.isRunning ? model.stores.histories[s.id]?.steps.last.map { StepText.row($0) } : nil
+        // Ready, on a branch, and nothing on GitHub to review yet: the row says so.
+        let unopened = s.phase == .ready && s.branch != nil && s.pullRequests.isEmpty ? "no pull request yet" : nil
+        // What it needs leads its row: "Blocked: Its account is at its usage limit…".
+        let needs = s.need.flatMap { need in need.kind.map { "\($0): \(need.line)" } }
+        return [needs, step, model.stores.agentName(s), where_, s.branch, unopened, ago].compactMap { $0 }
+            .joined(separator: " · ")
     }
 }
 
 private enum Fresh {
     static let opacity: Double = 0.22
-}
-
-/// "#41 tiles  #88 web": a session's pull requests, each with its repo when the project has several.
-struct PullRequestChips: View {
-    let prs: [(repo: String?, number: Int)]
-    let multi: Bool
-
-    var body: some View {
-        HStack(spacing: Space.s2) {
-            ForEach(prs.indices, id: \.self) { i in
-                HStack(spacing: Space.s1) {
-                    Image(systemName: "arrow.triangle.pull").foregroundStyle(GlassInk.live).accessibilityHidden(true)
-                    // The number stays whole in a tight row ("#2" was clipped to "#:"); the repo chip gives way.
-                    Text("#\(prs[i].number)").foregroundStyle(GlassInk.primary).fixedSize()
-                    if multi, let repo = prs[i].repo { SmallChip(name: repo, help: repo) }
-                }
-            }
-        }
-        .coreFont(size: MacTextSize.detail, weight: .medium)
-    }
 }
 
 // MARK: Pull requests and branches
@@ -188,6 +177,7 @@ private struct PullRequestsIsland: View {
     let project: Project
     let fill: Bool
     @Environment(ProjectsModel.self) private var model
+    @Environment(\.corePalette) private var palette
 
     var body: some View {
         let facts = model.repoFacts[project.id]
@@ -213,6 +203,9 @@ private struct PullRequestsIsland: View {
                             if multi { SmallChip(name: item.repo, help: item.repo) }
                             Text("\(item.pr.branch) · \(SessionRow.ago(item.pr.createdAt, now: .now))")
                             if item.pr.draft { Text("· draft") }
+                            if let checks = item.pr.checks.map({ CheckWords($0) }) {
+                                Text("· \(checks.sentence)").foregroundStyle(palette.tone(checks.tone))
+                            }
                         }
                     } link: {
                         URL(string: item.pr.url)
@@ -245,11 +238,11 @@ private struct PullRequestsIsland: View {
         let at: Date?
     }
 
-    /// The four branches committed to last, across repos, leaving each repo's default branch out.
+    /// The four branches committed to last, across repos, leaving each repo's default and base branches out.
     private func recentBranches(_ facts: ProjectFacts?) -> [Recent] {
-        let defaults = Dictionary(project.repoList.map { ($0.name, $0.defaultBranch) }, uniquingKeysWith: { a, _ in a })
-        return (facts?.repos ?? []).flatMap { repo in
-            repo.branches.filter { $0.name != (defaults[repo.repo] ?? nil) ?? "main" }
+        return (facts?.repos ?? []).flatMap { repo -> [Recent] in
+            let held = project.heldBranches(of: repo.repo)
+            return repo.branches.filter { !held.contains($0.name) }
                 .map { Recent(repo: repo.repo, name: $0.name, at: $0.lastCommitAt) }
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
@@ -257,42 +250,6 @@ private struct PullRequestsIsland: View {
     }
 
     static let recent = 4
-}
-
-/// How a branch row speaks of itself.
-enum BranchWords {
-    /// "Working · Speed up route search" for a session's branch, else "Last commit 34 days ago".
-    static func line(session: Session?, lastCommit: Date?) -> String {
-        if let session { return "\(session.state.label) · \(session.title)" }
-        guard let lastCommit else { return "No commits yet" }
-        return "Last commit \(ago(lastCommit))"
-    }
-
-    /// "4 min ago", "yesterday", "just now", "on 10 Dec": for the middle of a sentence.
-    static func ago(_ date: Date, now: Date = .now) -> String {
-        let short = SessionRow.ago(date, now: now)
-        if short == "now" { return "just now" }
-        if short == "Yesterday" { return "yesterday" }
-        return short.hasSuffix("min") || short.hasSuffix(" h") || short.hasSuffix("days")
-            ? "\(short) ago" : "on \(short)"
-    }
-
-    /// "22 min", "3 days", "a day": how long something has waited.
-    static func span(_ since: Date, now: Date = .now) -> String {
-        let short = SessionRow.ago(since, now: now)
-        if short == "now" { return "under a minute" }  // "waiting a moment" read as vague (2026-12-25 walk)
-        if short == "Yesterday" { return "a day" }
-        if short.hasSuffix("min") || short.hasSuffix(" h") || short.hasSuffix("days") { return short }
-        return "over a week"
-    }
-
-    /// The branch on GitHub, for a GitHub repo.
-    static func url(project: Project, repo: String, branch: String) -> URL? {
-        guard let full = project.repoList.first(where: { $0.name == repo }).map({ Project.fullName($0.repoUrl) }) else {
-            return nil
-        }
-        return URL(string: "https://github.com/\(full)/tree/\(branch)")
-    }
 }
 
 // MARK: Repos
@@ -337,6 +294,7 @@ private struct RepoRow: View {
     let repo: Components.Schemas.ProjectRepo
     let facts: RepoFacts?
     @Environment(ProjectsModel.self) private var model
+    @State private var committing = false
 
     var body: some View {
         // The mockup's row: the main language's colour, the name and the default branch's last commit. The languages
@@ -387,15 +345,29 @@ private struct RepoRow: View {
         switch facts?.fetchState {
         case nil: Text("\(repo.defaultBranch ?? "default branch") · asking GitHub…")
         case .cantFetch:
-            HStack(spacing: Space.s1) {
-                Text("Can't fetch").foregroundStyle(GlassInk.amberInk)
+            FaultLine("Can't fetch") {
                 Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help(facts?.reason ?? "Sign in to GitHub again so Core can fetch it")
             }
         case .ok:
             let branch = repo.defaultBranch ?? "default branch"
-            if facts?.pending == true {
+            if facts?.isEmpty == true {
+                FaultLine("Empty") {
+                    Button("Create the First Commit") {
+                        committing = true
+                        Task {
+                            await model.createFirstCommit(in: repo, of: project.id)
+                            committing = false
+                        }
+                    }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                    .disabled(committing)
+                    .help(
+                        "Add a README as its first commit. AI Sessions and terminals can’t start in a repo with no commits"
+                    )
+                }
+            } else if facts?.pending == true {
                 Text("\(branch) · GitHub is still counting commits…")
             } else if let last = facts?.lastCommit {
                 Text("\(branch) · \(BranchWords.ago(last.at))")

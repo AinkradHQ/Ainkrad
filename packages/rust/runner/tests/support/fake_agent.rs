@@ -209,6 +209,20 @@ impl Agent {
             self.send(
                 &json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }),
             );
+        } else if method == "session/set_config_option" {
+            // As a real agent does: every setting as it is now, the changed one with its new value.
+            let mut options = (self.script.iter())
+                .map(|line| line.msg["result"]["configOptions"].clone())
+                .find(Value::is_array)
+                .unwrap_or_else(|| json!([]));
+            for option in options.as_array_mut().into_iter().flatten() {
+                if option["id"] == msg["params"]["configId"] {
+                    option["currentValue"] = msg["params"]["value"].clone();
+                }
+            }
+            self.send(
+                &json!({ "jsonrpc": "2.0", "id": id, "result": { "configOptions": options } }),
+            );
         } else {
             self.send(&json!({ "jsonrpc": "2.0", "id": id, "result": {} }));
         }

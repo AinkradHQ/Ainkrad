@@ -1,16 +1,18 @@
 //! A project's branches on GitHub (M2 E3-5 P4): which ones its live sessions have, and deleting
 //! stale ones (`DELETE /projects/{id}/repos/{repo}/branches`) — never one a live session has,
 //! the repo's default branch or a protected one — and making one again at its last commit (Undo).
+//! Also the first commit of a repo nobody pushed to, which has no branch at all.
 
 use std::collections::{BTreeMap, HashSet};
 
 use ainkrad_protocol::api::{BranchRef, DeletedBranches};
+use base64::Engine;
 use laravel::cache;
 use laravel::http::client;
 
 use crate::github::{self, API};
 use crate::http::errors::problem;
-use crate::models::{ProjectRepo, Session, State};
+use crate::models::{Project, ProjectRepo, Session, State};
 use crate::project_facts;
 
 const NOT_FOUND: &str = "GitHub has no such repo, or the login can't see it.";
@@ -22,6 +24,17 @@ pub async fn live_sessions(project_id: &str) -> laravel::Result<Vec<Session>> {
             Session::project_id.eq(project_id)
                 & Session::state.is_not_in([State::Ended, State::Failed])
                 & Session::deleted_at.is_null(),
+        )
+        .get()
+        .await
+}
+
+/// [`live_sessions`] of every project: a machine keeps one clone per repo address, whichever
+/// project its sessions belong to.
+pub async fn all_live_sessions() -> laravel::Result<Vec<Session>> {
+    Session::query()
+        .filter(
+            Session::state.is_not_in([State::Ended, State::Failed]) & Session::deleted_at.is_null(),
         )
         .get()
         .await
@@ -63,6 +76,8 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
     let token = github::require_token_for(Some(&owner)).await?;
     let used = used_in(&live_sessions(&repo.project_id).await?, &repo.repo_url);
     let (default, protected) = kept(&owner, &name, &token).await?;
+    let project = Project::find(&repo.project_id).await?;
+    let base = repo.starts_from(project.as_ref().and_then(|p| p.base_branch.as_deref()));
     let refused: Vec<String> = (names.iter())
         .filter_map(|branch| {
             let why = if used.contains(branch) {
@@ -71,6 +86,8 @@ pub async fn delete(repo: &ProjectRepo, names: Vec<String>) -> laravel::Result<D
                 || Some(branch) == repo.default_branch.as_ref()
             {
                 "it's the repo's default branch"
+            } else if Some(branch.as_str()) == base {
+                "it's the base branch in Project Settings"
             } else if protected.contains(branch) {
                 "it's protected"
             } else {
@@ -163,6 +180,44 @@ pub async fn create(repo: &ProjectRepo, branch: BranchRef) -> laravel::Result<Br
     }
     cache::forget(&project_facts::cache_key(&owner, &name)).await?;
     Ok(branch)
+}
+
+/// Makes the first commit of a repo nobody pushed to: a README that names it, on the repo's default
+/// branch, which GitHub makes with it. An empty repo in a project stopped every all-repos session
+/// and terminal, with no way out inside Ainkrad (2027-01-01 walk). A repo with a branch is refused.
+pub async fn first_commit(repo: &ProjectRepo) -> laravel::Result<()> {
+    let (owner, name) = github::github_repo(&repo.repo_url)
+        .ok_or_else(|| problem(409, "A first commit can be made on GitHub repos only."))?;
+    let token = github::require_token_for(Some(&owner)).await?;
+    let has_commits = || problem(409, format!("{name} has commits already."));
+    let branches = github::get_json(
+        &token,
+        format!("{API}/repos/{owner}/{name}/branches"),
+        vec![("per_page", "1".to_owned())],
+        || problem(409, NOT_FOUND),
+    )
+    .await?;
+    if branches != serde_json::json!([]) {
+        return Err(has_commits());
+    }
+    let content = base64::engine::general_purpose::STANDARD.encode(format!("# {name}\n"));
+    let response = client::put(format!("{API}/repos/{owner}/{name}/contents/README.md"))
+        .token(&token)
+        .accept_json()
+        .json(serde_json::json!({ "message": "Initial commit", "content": content }))
+        .await?;
+    match response.status().as_u16() {
+        200..300 => {}
+        // GitHub wants the file's id to replace it: someone pushed meanwhile.
+        409 | 422 => return Err(has_commits()),
+        404 => return Err(problem(409, NOT_FOUND)),
+        status => {
+            tracing::warn!(%status, "GitHub didn't make a first commit");
+            return Err(problem(502, "GitHub didn't answer. Try again."));
+        }
+    }
+    cache::forget(&project_facts::cache_key(&owner, &name)).await?;
+    Ok(())
 }
 
 /// The repo's default branch and its protected branches (the first 100), from GitHub.

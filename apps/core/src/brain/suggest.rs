@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 
 use super::memories::{self, Draft, Edit};
 use super::record::SAME;
+use super::undo;
 use super::writer::{self, Written};
 use super::{lasting, meaning, recheck, signals};
 use crate::decisions::keep::{self, Facts};
@@ -224,6 +225,7 @@ async fn weigh(turn: &Turn) -> laravel::Result<Looked> {
         level,
         decider: facts.decider(),
         pick: ranking.chosen.clone(),
+        check: None,
         can_wait: true,
         facts: &facts,
         ranking: &ranking,
@@ -426,6 +428,7 @@ async fn kept(id: &str) -> laravel::Result<()> {
                 via: MemoryVia::Suggested,
                 source: row.session_id.zip(row.seq.map(|seq| seq as u64)),
                 instead_of: row.instead_of,
+                note: false,
             };
             memories::add(draft).await
         }
@@ -451,7 +454,7 @@ async fn unkept(id: &str) -> laravel::Result<()> {
     .scalar::<Option<i64>>()
     .await?;
     if let Some(change) = change.flatten()
-        && let Err(error) = memories::undo(change as u64).await
+        && let Err(error) = undo::undo(change as u64).await
         && !matches!(error.status().as_u16(), 404 | 409)
     {
         return Err(error);

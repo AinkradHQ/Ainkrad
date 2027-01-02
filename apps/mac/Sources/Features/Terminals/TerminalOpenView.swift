@@ -9,6 +9,27 @@ struct TerminalOpenView: View {
     @Environment(TerminalsModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduce
 
+    /// The well a terminal gets on a screen of this size: what the layout below leaves it. Keep the two in step.
+    static func wellSize(screen: CGSize, focus: Bool, rail: Bool, split: Bool) -> CGSize {
+        let whole = islandSize(screen: screen, focus: focus, rail: rail)
+        guard split else { return whole }
+        // Two panes side by side, each under its head (`TerminalPane`).
+        return CGSize(
+            width: (whole.width - (focus ? Space.s1h : Space.s2)) / 2,
+            height: whole.height - (focus ? 0 : MacSize.controlMd + Space.s1h))
+    }
+
+    private static func islandSize(screen: CGSize, focus: Bool, rail: Bool) -> CGSize {
+        if focus { return CGSize(width: screen.width - Space.s1h * 2, height: screen.height - Space.s1h * 2) }
+        let width = TerminalWidth(screen.width)
+        let railRoom =
+            rail && width != .narrow
+            ? (width == .wide ? TerminalMetrics.rail : TerminalMetrics.railMedium) + Space.s3 : 0
+        return CGSize(
+            width: screen.width - Space.s4 * 2 - railRoom - Space.s3 * 2,
+            height: screen.height - Space.s4 * 2 - Space.s2 - TerminalMetrics.header - Space.s2 - Space.s3)
+    }
+
     var body: some View {
         let showsRail = !model.railHidden && !model.focus && width != .narrow
         HStack(spacing: Space.s3) {

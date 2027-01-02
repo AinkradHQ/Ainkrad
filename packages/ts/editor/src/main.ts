@@ -6,7 +6,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Fragment, Slice, type Node as PMNode } from '@tiptap/pm/model'
 import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history'
 import { Mapping, ReplaceStep } from '@tiptap/pm/transform'
-import { extensions, paintNoteLink } from './extensions'
+import { extensions, fields, paintNoteLink } from './extensions'
 import {
   adoptOrigins,
   canonicalMarkdown,
@@ -162,10 +162,12 @@ function changed() {
 function setDocument(id: string, markdown: string, at: number) {
   if (diff.showing) diff.clear()
   if (id === noteId) {
-    // The text the page has already, now at this version (this Mac's own save came back).
+    // The text the page has already, now at this version (this Mac's own save came back). Typing held since is typed
+    // on that very text, so it derives from this version too: left on the old one, the next save reached Core as a
+    // second writer, and a new note conflicted with itself (2027-01-01 walk).
     if (markdown === synced || markdown === current()) {
       synced = markdown
-      if (!timer) baseVersion = at
+      baseVersion = at
       return
     }
     // The same note changed elsewhere, on the text Swift had: that change, made on `baseDoc`, is carried over this
@@ -366,9 +368,14 @@ function receive(json: string): unknown {
       hooks.notes = new Map(m.notes.map((n) => [n.title.toLowerCase(), n]))
       document.querySelectorAll<HTMLElement>('.pchip').forEach(paintNoteLink)
       return
-    case 'focus':
-      editor.view.dispatch(editor.state.tr.setSelection(writingPlace(editor.state.doc)).scrollIntoView())
+    case 'focus': {
+      // A note from a template starts on its first field.
+      const { doc } = editor.state
+      const field = fields(doc)[0]
+      const place = field ? TextSelection.create(doc, field.from, field.to) : writingPlace(doc)
+      editor.view.dispatch(editor.state.tr.setSelection(place).scrollIntoView())
       return editor.view.focus()
+    }
     case 'selectTitle': {
       const title = editor.state.doc.firstChild!
       editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1, 1 + title.content.size)))

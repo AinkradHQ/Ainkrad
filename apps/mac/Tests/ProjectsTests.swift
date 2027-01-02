@@ -27,7 +27,7 @@ struct ProjectGalleryTests {
                 session("c", .asking, minutesAgo: 30),
             ], now: now)
         #expect(pulse.lines.map(\.sessionID) == ["c", "a"])
-        #expect(pulse.lines.map(\.kind) == [.needsYou, .working])
+        #expect(pulse.lines.map(\.kind) == [.asks, .working])
         #expect(pulse.quiet == nil)
     }
 
@@ -38,10 +38,11 @@ struct ProjectGalleryTests {
                 session("c", .working, minutesAgo: 3), session("d", .failed, minutesAgo: 4),
                 session("e", .ended, minutesAgo: 60),
             ], now: now)
-        #expect(pulse.lines.map(\.sessionID) == ["a", "b"])
-        // a and b are on the picture: the strip counts only c, d and e.
-        #expect(pulse.parts == [.working(1, more: true), .stopped(1, more: false), .doneThisWeek(1)])
-        #expect(pulse.parts.map(\.text) == ["1 more working", "1 stopped", "1 done this week"])
+        // What asks and what failed both need you: they are the picture, and the strip counts only b, c and e.
+        #expect(pulse.lines.map(\.sessionID) == ["a", "d"])
+        #expect(pulse.lines.map(\.kind.label) == ["Needs you", "Failed"])
+        #expect(pulse.parts == [.working(2, more: false), .doneThisWeek(1)])
+        #expect(pulse.parts.map(\.text) == ["2 working", "1 done this week"])
         #expect(!pulse.parts.contains { if case .needsYou = $0 { true } else { false } })
     }
 
@@ -208,11 +209,13 @@ struct NewProjectDraftTests {
                 "https://github.com/orbit/ledger-api.git", "https://github.com/orbit/ledger-docs",
             ])
         // An empty branch is left for Core to take from GitHub.
-        #expect(request.repos?.map(\.defaultBranch) == ["release", nil])
+        // A branch other than GitHub's default is the repo's own base.
+        #expect(request.repos?.map(\.defaultBranch) == [nil, nil])
+        #expect(request.repos?.map(\.baseBranch) == ["release", nil])
         #expect(request.repoUrl == nil)
         let json = try #require(String(data: try JSONEncoder().encode(request), encoding: .utf8))
         // A project has no machine: Core picks one for each session.
-        #expect(!json.contains("runner_id") && json.contains(#""default_branch":"release""#))
+        #expect(!json.contains("runner_id") && json.contains(#""base_branch":"release""#))
         draft.name = " "
         #expect(!draft.canCreate)
     }
@@ -231,7 +234,8 @@ struct NewProjectDraftTests {
         draft.setBranch("release", of: "orbit/ledger-api")
         // Loading again never overrides a branch already picked; a failed load keeps it too.
         draft.keep(.failed("Can't find that repo."), of: "orbit/ledger-api")
-        #expect(draft.request.repos?.map(\.defaultBranch) == ["release", "trunk"])
+        #expect(draft.request.repos?.map(\.defaultBranch) == [nil, "trunk"])
+        #expect(draft.request.repos?.map(\.baseBranch) == ["release", nil])
     }
 
     @Test func sshLinksReadAsGitHubLinks() {

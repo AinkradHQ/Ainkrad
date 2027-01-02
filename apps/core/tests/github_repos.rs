@@ -96,7 +96,7 @@ async fn search_and_refresh_skip_a_refused_connection_and_expire_it(app: Applica
         .with("api.github.com/user/orgs", 404)
         .with(
             "api.github.com/user/repos*",
-            refused_later(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true }])),
+            refused_later(json!([{ "full_name": "example/demo", "clone_url": "https://github.com/example/demo.git", "default_branch": "main", "private": true, "size": 0 }])),
         )
         .prevent_stray_requests();
     connect(&app, &token, 1).await;
@@ -106,7 +106,8 @@ async fn search_and_refresh_skip_a_refused_connection_and_expire_it(app: Applica
         .token(&token)
         .await
         .assert_ok()
-        .assert_json(json!([{ "full_name": "example/demo" }]));
+        // `size` 0: nobody pushed to it, which the picker says as "Empty".
+        .assert_json(json!([{ "full_name": "example/demo", "size": 0 }]));
     app.get("/api/github/repos")
         .token(&token)
         .await
@@ -202,12 +203,12 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
     create(json!({ "name": "d", "repo_url": "https://github.com/example/demo.git", "default_branch": "master" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // The default branch's name alone isn't enough: the repo has branches, and not that one.
     create(json!({ "name": "j", "repo_url": "https://github.com/example/demo.git", "default_branch": "development" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // GitHub didn't say which branches there are: the branch is kept as given, not refused.
     create(json!({ "name": "k", "repo_url": "https://github.com/example/busy", "default_branch": "main" }))
         .await
@@ -221,7 +222,7 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
     create(json!({ "name": "i", "repo_url": "https://github.com/example/empty", "default_branch": "other" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // A repo GitHub can't find is refused: a project on it could never fetch, branch or open a pull request.
     create(json!({ "name": "g", "repos": [{ "url": "https://github.com/example/gone" }] }))
         .await
@@ -240,7 +241,7 @@ async fn a_github_project_gets_its_branch_from_github(app: Application) {
         .json(json!({ "url": "https://github.com/example/demo", "name": "again", "default_branch": "master" }))
         .await
         .assert_status(422)
-        .assert_see("The repo has no branch with that name");
+        .assert_see("has no branch");
     // Other hosts aren't asked.
     create(json!({ "name": "e", "repo_url": "https://gitlab.com/example/demo.git", "default_branch": "master" }))
         .await

@@ -78,6 +78,8 @@ actor AppLog {
         out = out.replacing(/ak_(app|run)_[A-Za-z0-9_\-]+/, with: "[token]")
         // Provider keys: Anthropic and OpenAI (`sk-ant-…`, `sk-…`), GitHub (`ghp_`, `gho_`, `github_pat_`).
         out = out.replacing(/sk-(ant-)?[A-Za-z0-9_\-]{8,}/, with: "[key]")
+        // The App's tokens are longer and hold dots and dashes.
+        out = out.replacing(/ghs_[A-Za-z0-9._-]{36,}/, with: "[key]")
         out = out.replacing(/(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}/, with: "[key]")
         out = out.replacing(/(?i)bearer\s+\S+/, with: "Bearer [token]")
         out = out.replacing(/:\/\/[^\/\s@]+@/, with: "://")

@@ -28,11 +28,11 @@ extension LoreModel {
     /// `newNote(in:)`'s word for no folder.
     static let topLevel = ""
 
-    /// A template note's title, which Core puts in its `{{title}}`: today's date and the template's name
-    /// ("2026-12-19 Meeting"), so the heading reads as a note, never "Untitled".
+    /// A template note's title, which Core puts in its `{{title}}`: today as Today's Note writes it and the template's
+    /// name ("Saturday 19 December Meeting"), so the heading reads as a note, never "Untitled".
     func templateTitle(_ template: String?, now: Date = .now) -> String {
         guard let template, let name = note(template)?.title else { return "Untitled" }
-        return "\(LoreWords.day(now)) \(name)"
+        return "\(LoreWords.todayTitle(now)) \(name)"
     }
 
     /// The `[[` picker's and the missing-link popover's Create: the note is made in the open note's folder while the
@@ -89,6 +89,13 @@ extension LoreModel {
     func noteTitled(_ title: String) -> NoteItem? {
         let key = title.lowercased()
         return writing.first { $0.title.lowercased() == key }
+    }
+
+    /// The notes the page links to, each once, itself aside: the Linked panel's other direction.
+    var linksTo: [NoteItem] {
+        var seen: Set<String> = []
+        return LoreMarkdown.linkTitles(text).compactMap(noteTitled)
+            .filter { $0.id != currentID && seen.insert($0.id).inserted }
     }
 
     func openLink(_ title: String) {
@@ -310,7 +317,8 @@ extension LoreModel {
 
     func startNewFolder() {
         renamingFolder = Self.newFolderID
-        drawerShown = true
+        // Docked, it shows already; left set, it would float open once the window narrows.
+        if !drawerDocked { drawerShown = true }
     }
 
     /// Return in the inline field: a new folder, or the new name.
@@ -368,6 +376,7 @@ extension LoreModel {
         paletteQuery = ""
         paletteHits = []
         paletteSearchedTrash = false
+        paletteSearching = false
     }
 
     /// ⌘K's words changed: Core's full-text search, a moment after the typing pauses.
@@ -376,6 +385,7 @@ extension LoreModel {
         paletteSearchedTrash = trash
         searchTask?.cancel()
         let words = query.trimmingCharacters(in: .whitespaces)
+        paletteSearching = !words.isEmpty
         guard !words.isEmpty else {
             paletteHits = []
             return
@@ -384,8 +394,9 @@ extension LoreModel {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, let self else { return }
             let hits = (try? await source.search(words, titles: false, trash: trash)) ?? []
-            guard paletteQuery == query else { return }
+            guard !Task.isCancelled, paletteQuery == query else { return }
             paletteHits = hits
+            paletteSearching = false
         }
     }
 
@@ -394,6 +405,7 @@ extension LoreModel {
         shelfQuery = query
         shelfSearchTask?.cancel()
         let words = query.trimmingCharacters(in: .whitespaces)
+        shelfSearching = !words.isEmpty
         guard !words.isEmpty else {
             shelfHits = []
             return
@@ -402,8 +414,9 @@ extension LoreModel {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled, let self else { return }
             let hits = (try? await source.search(words, titles: false, trash: false)) ?? []
-            guard shelfQuery == query else { return }
+            guard !Task.isCancelled, shelfQuery == query else { return }
             shelfHits = hits
+            shelfSearching = false
         }
     }
 }

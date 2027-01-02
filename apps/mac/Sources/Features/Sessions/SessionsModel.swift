@@ -17,6 +17,8 @@ final class SessionsModel {
         didSet {
             if remembers { UserDefaults.standard.set(selection, forKey: Self.selectionKey) }
             listOver = false
+            // A shell starts only when Terminal is picked: another AI Session's panel doesn't open on it.
+            if oldValue != selection, panel == .terminal { panel = .changes }
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
                 if let oldValue {
@@ -41,7 +43,7 @@ final class SessionsModel {
     /// The list is hidden, so the conversation takes the whole window (⌃⌘S).
     var sidebarHidden = false
     /// Too narrow for the list beside the conversation (a tiled third): the list slides over it, only when asked.
-    var narrow = false
+    var narrow = false { didSet { if !narrow { listOver = false } } }
     var listOver = false
 
     /// The next AI Session, while it is being written on the start screen.
@@ -70,12 +72,16 @@ final class SessionsModel {
     }
     /// Messages Core accepted that the agent hasn't picked up yet: shown at once, until its own copy arrives.
     private(set) var pending: [String: [PendingMessage]] = [:]
+    /// The line of a session to bring into view, until its thread did.
+    var landing: Landing?
     /// The side panel's open tab, or nil when it is closed.
-    var panel: SidePanel? {
-        didSet { if let panel { lastPanel = panel } }
-    }
+    var panel: SidePanel? { didSet { if (panel == nil) != (oldValue == nil) { panelToggled(panel != nil) } } }
+    /// The panel opened or closed: its shells are decided there and not by a view (`AppWindows` sets it).
+    @ObservationIgnored var panelToggled: (Bool) -> Void = { _ in }
     /// Each session's changes against its base, as the machine last reported them.
     private(set) var changes: [String: Changes] = [:]
+    /// Bumped by each message you send: the thread goes to it, wherever you were reading.
+    private(set) var sends = 0
     /// A start or a send is on its way to Core.
     private(set) var sending = false
     /// Why the last start or send failed, shown over the box until the next try.
@@ -154,14 +160,13 @@ final class SessionsModel {
             projectId: project.id, agent: agent, prompt: prompt,
             attachments: attached.isEmpty ? nil : attached.map(\.payload), pasted: pasted.isEmpty ? nil : pasted,
             typed: marks.typed(in: prompt), runnerId: runner, branch: nil, mode: mode, model: model
-        ).withSettings(defaults).pinned(to: login)
+        ).withSettings(defaults).pinned(to: login).starting(on: draft.start(in: project))
         await send { core throws(CoreError) in
             let session = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             self.stores.sessions.upsert(session)
             self.noteSent(prompt, with: attached, to: session.id)
             self.selection = session.id
-            self.draft.prompt = PromptDraft()
-            self.draft.attachments.removeAll(where: attached.contains)
+            self.draft.sent(attached)
             SessionAlerts.askOnce()
         }
     }
@@ -189,6 +194,7 @@ final class SessionsModel {
         let (text, pasted) = Attachment.words(
             raw.trimmingCharacters(in: .whitespacesAndNewlines), pasted: pasted, with: attached)
         guard !text.isEmpty else { return }
+        sends += 1
         let names = attached.map(\.name)
         var message = PendingMessage(text: text, attachments: attached, names: names, pasted: pasted)
         if let session = stores.sessions[id], !session.takesPrompt, !session.state.isOver {
@@ -198,6 +204,9 @@ final class SessionsModel {
             }
             message.queued = true
             pending[id, default: []].append(message)
+            // A plan waits for a yes or a no. Words typed instead are the no, with what to change: sent back, the
+            // agent's turn ends and the message goes out. Queued alone, it waited behind the card it answered.
+            if let plan = session.planToSendBack { _ = await answer(plan.askID, option: plan.option, of: id) }
             return
         }
         await prompt(message, to: id, clearsDraft: fromDraft)
@@ -245,7 +254,7 @@ final class SessionsModel {
         .sorted()
     }
 
-    /// Sends each session's next queued message as soon as it can take one.
+    /// Sends each session's next queued message as soon as it can take one: its turn ended, or it was stopped.
     private func watchQueue() {
         withObservationTracking {
             _ = readyQueues
@@ -277,34 +286,34 @@ final class SessionsModel {
         }
     }
 
-    /// Switches the open session's mode (an id the agent offered).
-    func setMode(_ mode: String) async {
-        guard let id = selection else { return }
-        let sent = await send { core throws(CoreError) in
+    /// The requests just answered here: their card leaves at the click, and comes back if the answer didn't go out.
+    /// It stayed, dimmed and with live-looking buttons, until Core said so (2027-01-01 walk).
+    private(set) var answered: Set<String> = []
+    /// The plan requests whose plan was on screen to its end (`askKey`).
+    var readPlans: Set<String> = []
+
+    /// Switches the open session's mode (an id the agent offered). It stays in that session: the mode new sessions
+    /// start in is Settings' alone (one session switched to Auto made every later one start in Auto, 2027-01-01 walk).
+    /// A mode change answers no request: the one open keeps waiting for its own buttons.
+    func setMode(_ mode: String, of session: String? = nil) async {
+        guard let id = session ?? selection else { return }
+        await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.setSessionMode(path: .init(id: id), body: .json(.init(mode: mode))).accepted
             }
         }
-        guard sent, let session = stores.sessions[id] else { return }
-        let kind = ModeKind(mode)
-        // The next AI Session starts in it too (every session started in Manual again, 2026-12-25 walk); Bypass never
-        // carries over on its own.
-        if kind != .bypass { defaults.set(mode, forKey: Prefs.agentMode(session.agent).key) }
-        // A mode that wouldn't have asked answers what waits now: Bypass any ask, an edits-on-its-own mode only a
-        // file change.
-        let answers = kind == .bypass || ([.auto, .edit].contains(kind) && session.asksToChangeFiles)
-        if answers, session.pendingAsk != nil { _ = await answerFromBell(id, allow: true) }
     }
 
     /// Changes one of the open session's agent settings, like its model; the agent reports the result.
-    func setConfig(_ option: String, to value: String) async {
+    func setConfig(_ option: String, to value: String, saying toast: String? = nil) async {
         guard let id = selection else { return }
-        await send { core throws(CoreError) in
+        let sent = await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.setSessionConfig(path: .init(id: id), body: .json(.init(id: option, value: value)))
                     .accepted
             }
         }
+        if sent, let toast { showToast(ToastItem(toast)) }
     }
 
     /// Ends the open session and frees its agent; its history stays.
@@ -319,15 +328,10 @@ final class SessionsModel {
         withAnimation(Motion.out(Motion.move)) { panel = tab }
     }
 
-    /// Shows the side panel on its last tab, or hides it (⌥⌘P).
+    /// Shows the side panel on Changes, or on the plan that waits, or hides it (⌥⌘P).
     func togglePanel() {
-        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? lastPanel : nil }
-    }
-
-    /// The tab the panel opens on next.
-    private var lastPanel: SidePanel {
-        get { SidePanel(rawValue: UserDefaults.standard.string(forKey: "sessions.panel") ?? "") ?? .changes }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "sessions.panel") }
+        let waits = selected.flatMap { stores.histories[$0.id]?.openAsk?.plan } != nil
+        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? SidePanel.opening(planWaits: waits) : nil }
     }
 
     /// Asks the session's machine for its changes against the base branch.
@@ -360,12 +364,23 @@ final class SessionsModel {
     @discardableResult
     func answer(_ askID: String, option: String, of session: String? = nil) async -> Bool {
         guard let id = session ?? selection else { return false }
-        return await send { core throws(CoreError) in
+        return await answering(askID, of: id) { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.answerSession(path: .init(id: id), body: .json(.init(askId: askID, optionId: option)))
                     .accepted
             }
         }
+    }
+
+    /// Sends what answers a request: its card leaves at the click, and comes back if the answer didn't go.
+    func answering(
+        _ askID: String, of session: String, _ request: (CoreConnection) async throws(CoreError) -> Void
+    ) async -> Bool {
+        let key = Self.askKey(session, askID)
+        answered.insert(key)
+        let sent = await send(request)
+        if !sent { answered.remove(key) }
+        return sent
     }
 
     /// Tries the open session's last message again. A failed session can't take another, so it starts a new one
@@ -386,41 +401,45 @@ final class SessionsModel {
             await sendReply()
             return
         }
-        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
-            session, text, defaults: defaults, in: stores)
-        await send { core throws(CoreError) in
-            let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
-            self.stores.sessions.upsert(again)
-            self.noteSent(text, to: again.id)
-            self.selection = again.id
-        }
+        // The one it replaces is put away: it would sit in "Needs you" beside its own retry.
+        if await startAgain(session, text) { await edit(id, .init(archived: true)) }
     }
 
-    /// Answers a session's open question from outside its window (the bell): allow once, or reject once. Returns why
-    /// it failed, if it did.
-    func answerFromBell(_ id: String, allow: Bool) async -> String? {
-        guard let ask = stores.sessions[id]?.pendingAsk else { return "It no longer asks anything." }
-        let wanted = allow ? "allow_once" : "reject_once"
-        let option =
-            ask.options.first { $0.kind == wanted }
-            ?? (allow ? ask.options.first : ask.options.last)
-        guard let option, let connection = connection() else { return "This Mac isn't connected to a Core yet." }
+    /// Answers a session's request from outside its window (the bell, the launcher): allow once, or deny once. Returns
+    /// why it failed, if it did. `askID` is the request that was on show: a later one is never answered unread.
+    func answerFromBell(_ id: String, allow: Bool, ask askID: String) async -> String? {
+        guard let session = stores.sessions[id], let ask = session.pendingAsk else {
+            return "It no longer asks anything."
+        }
+        guard ask.askId == askID else { return "It asks something else now. Open the AI Session to read it." }
+        guard let option = session.answerOption(allow: allow) else {
+            return "It offers no “\(allow ? "Allow once" : "Deny")”. Open the AI Session to answer it."
+        }
+        guard let connection = connection() else { return "This Mac isn't connected to a Core yet." }
+        // One answer a request: a second click while the first is on its way sends nothing.
+        let key = Self.askKey(id, ask.askId)
+        guard answered.insert(key).inserted else { return nil }
         do {
             _ = try await connection.call { core in
                 try await core.answerSession(
-                    path: .init(id: id), body: .json(.init(askId: ask.askId, optionId: option.optionId))
+                    path: .init(id: id), body: .json(.init(askId: ask.askId, optionId: option))
                 ).accepted
             }
             return nil
         } catch {
+            answered.remove(key)
             return error.line
         }
     }
 
     /// Shows a toast (with Undo) in the shell; set by the app.
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Whether its window has its screen to itself (`Strip.isAlone`); set by the app.
+    @ObservationIgnored var aloneOnScreen: () -> Bool = { true }
     /// Opens a machine's page in Machines (the start page's "No agent is ready on …").
     @ObservationIgnored var openMachine: (String) -> Void = { _ in }
+    /// Opens a project's settings in Projects (what the start page says a session will use).
+    @ObservationIgnored var openProjectSettings: (String) -> Void = { _ in }
     /// The session whose name is being edited in the header.
     var renaming: String?
 
@@ -438,41 +457,16 @@ final class SessionsModel {
         files[id] = listed
     }
 
-    /// Puts a session's files back as a checkpoint holds them, then reads the changes again.
-    func rewind(_ id: String, to checkpoint: String) async {
-        await send { core throws(CoreError) in
-            _ = try await core.call {
-                try await $0.rewindSession(path: .init(id: id), body: .json(.init(checkpoint: checkpoint))).noContent
-            }
-            self.showToast(ToastItem("Files put back as they were before that message"))
-        }
-        await loadChanges(id)
-    }
-
-    /// Takes one hunk of a session's changes back (in `repo`, across repos), then reads the changes again.
-    func revert(_ id: String, patch: String, repo: String? = nil) async {
-        await send { core throws(CoreError) in
-            _ = try await core.call {
-                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(repo: repo, patch: patch)))
-                    .noContent
-            }
-        }
-        await loadChanges(id)
-    }
-
     /// The session whose branch is being pushed for a pull request.
     var pushing: String?
+    /// The pull request sheet that is open, and what for.
+    var pullRequestAsk: PullRequestAsk?
     /// The session whose branch is being renamed (Rename Branch…), and in which repo across repos.
     var naming: String?
     var namingRepo: String?
 
-    /// Stops what a session is doing (the open one by default); it keeps its history and can be written to again.
-    func stop(_ session: String? = nil) async {
-        guard let id = session ?? selection else { return }
-        await send { core throws(CoreError) in
-            _ = try await core.call { try await $0.cancelSession(path: .init(id: id)).accepted }
-        }
-    }
+    /// Sessions you told to Keep Going past the load guard (`SessionGuard`), each until when.
+    var keptGoing: [String: Date] = [:]
 
     /// Runs one request to Core with the box busy, and keeps its failure in words. A `queued` message goes out whether
     /// or not the box is busy, and leaves it as it is: only the person's own requests make it busy.

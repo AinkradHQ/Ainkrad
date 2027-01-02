@@ -1,12 +1,12 @@
 //! What a project's page shows beside its sessions: `/projects/{project}/facts`, `/timeline`,
-//! and deleting stale branches of a repo.
+//! deleting stale branches of a repo, and the first commit of an empty one.
 
 use ainkrad_protocol::api::{BranchRef, DeletedBranches, ProjectFacts, Timeline};
 use laravel::prelude::*;
 
 use crate::http::handlers::projects::live;
 use crate::models::{Project, ProjectRepo};
-use crate::{project_branches, project_facts, project_timeline};
+use crate::{project_branches, project_facts, project_timeline, projects};
 
 #[laravel::query]
 pub struct Refresh {
@@ -21,7 +21,10 @@ pub async fn facts(
 ) -> laravel::Result<Json<ProjectFacts>> {
     let mut project = live(project)?;
     project.load(Project::repos_in_order()).await?;
-    Ok(Json(project_facts::facts(&project, query.refresh).await?))
+    let facts = project_facts::facts(&project, query.refresh).await?;
+    // What its repos' languages say it needs, for the machine pick.
+    projects::read_needs(&mut project, &facts).await?;
+    Ok(Json(facts))
 }
 
 #[laravel::query]
@@ -92,4 +95,15 @@ pub async fn store_branch(
         StatusCode::CREATED,
         Json(project_branches::create(&repo, branch).await?),
     ))
+}
+
+/// `POST /api/projects/{project}/repos/{project_repo}/first-commit`: the first commit of a repo
+/// nobody pushed to.
+pub async fn store_first_commit(
+    project: Project,
+    repo: ProjectRepo,
+) -> laravel::Result<StatusCode> {
+    live(project)?;
+    project_branches::first_commit(&repo).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

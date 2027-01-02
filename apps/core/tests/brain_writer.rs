@@ -180,7 +180,8 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
     let none = app.get("/api/brain/writer").token(&token).await.json();
     assert_eq!(
         none,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 40, "picks": 400 })
+        json!({ "address": "", "model": "", "key_set": false, "daily": 40, "picks": 400,
+                "idle": "No writer is set, so no lesson is proposed." })
     );
 
     for wrong in [
@@ -195,9 +196,11 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
 
     let set = json!({ "address": "https://writer.test/v1/", "model": " small-one ", "key": "sk-test-0123456789", "daily": 5, "picks": 100 });
     let set = set_writer(&app, &token, set).await;
+    // The apps are told why nothing is learned yet, whatever stands in the way.
     assert_eq!(
         set,
-        json!({ "address": "https://writer.test/v1", "model": "small-one", "key_set": true, "daily": 5, "picks": 100 })
+        json!({ "address": "https://writer.test/v1", "model": "small-one", "key_set": true, "daily": 5, "picks": 100,
+                "idle": "The model that reads your sessions isn't loaded on your Core." })
     );
     let stored = db::query!("SELECT value::text FROM settings WHERE key = 'brain.writer'")
         .scalar::<String>()
@@ -211,10 +214,16 @@ async fn the_writer_is_set_by_the_owner_and_its_key_is_never_shown(app: Applicat
     let model = json!({ "address": "https://writer.test/v1", "model": "other-one", "key": " " });
     assert_eq!(set_writer(&app, &token, model).await["key_set"], true);
     let other = json!({ "address": "http://127.0.0.1:11434/v1", "model": "local-one" });
-    assert_eq!(set_writer(&app, &token, other).await["key_set"], false);
+    let other = set_writer(&app, &token, other).await;
+    assert_eq!(other["key_set"], false);
+    assert_eq!(
+        other["idle"],
+        "The writer has no key and hasn't answered yet."
+    );
     let off = set_writer(&app, &token, json!({})).await;
     assert_eq!(
         off,
-        json!({ "address": "", "model": "", "key_set": false, "daily": 5, "picks": 100 })
+        json!({ "address": "", "model": "", "key_set": false, "daily": 5, "picks": 100,
+                "idle": "No writer is set, so no lesson is proposed." })
     );
 }

@@ -23,6 +23,7 @@ extension LoreModel {
         let lore = LoreModel(source: source, pending: pending())
         lore.currentPending = pending
         lore.showToast = { [shell] toast in shell.toast = toast }
+        lore.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
         shell.loreAction = { [lore] action in lore.run(action) }
         return lore
     }

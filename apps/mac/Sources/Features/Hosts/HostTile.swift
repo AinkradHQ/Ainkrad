@@ -26,20 +26,30 @@ struct HostTile: View {
                 Spacer(minLength: Space.s2)
                 // The state word and Connect share one place: both keep their whole width (the row gives the wider
                 // one its room), so Connect never shows cut, and swapping them shifts nothing.
-                ZStack(alignment: .trailing) {
-                    StateBadge(state.word, tone: state.tone).opacity(hover || selected ? 0 : 1)
-                    Button("Connect", systemImage: Route.terminals.symbol) { model.connect(host.id) }
-                        .buttonStyle(
-                            CoreButtonStyle(.secondary, size: .small, busy: model.connecting.contains(host.id))
-                        )
-                        .environment(\.coreKeycap, HostKey.connect.keys)
-                        .fixedSize()
-                        .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
-                        .opacity(hover || selected ? 1 : 0)
-                        .allowsHitTesting(hover || selected)
+                if model.connecting.contains(host.id) {
+                    HStack(spacing: Space.s2) {
+                        Text("Connecting…").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                        Button("Cancel") { model.cancelConnect(host.id) }
+                            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                            .help("Stop connecting to \(host.name)")
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+                } else {
+                    ZStack(alignment: .trailing) {
+                        StateBadge(state.word, tone: state.tone).opacity(hover || selected ? 0 : 1)
+                        Button("Connect", systemImage: Route.terminals.symbol) { model.connect(host.id) }
+                            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                            .environment(\.coreKeycap, HostKey.connect.keys)
+                            .fixedSize()
+                            .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
+                            .opacity(hover || selected ? 1 : 0)
+                            .allowsHitTesting(hover || selected)
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
-                .fixedSize()
-                .layoutPriority(1)
             }
             Text(host.name).coreFont(size: MacTextSize.large, weight: .semibold).foregroundStyle(GlassInk.primary)
                 .lineLimit(1).help(host.name).padding(.top, Space.s3)

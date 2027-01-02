@@ -7,6 +7,14 @@ typealias RecordHit = Components.Schemas.RecordHit
 
 /// The Brain's words: what each kind of memory is called and how a memory's source and use read.
 enum BrainWords {
+    /// "212 of 600 words · 12 memories", the project's note counted apart, and what didn't fit.
+    static func pageSize(_ brief: Components.Schemas.Brief) -> String {
+        let memories = brief.memories == 1 ? "1 memory" : "\(brief.memories) memories"
+        var size = "\(brief.words) of \(brief.page) words · \(memories)"
+        if let note = brief.noteWords, note > 0 { size += " · project note: \(note) words more" }
+        return brief.leftOut == 0 ? size : "\(size) · \(brief.leftOut) left out: the page is full"
+    }
+
     static func name(_ kind: MemoryKind) -> String {
         switch kind {
         case .rule: "Rule"
@@ -35,6 +43,23 @@ enum BrainWords {
         }
     }
 
+    /// The sentence a prompt asks to be remembered, when it is nothing but that: "remember: …", "please remember
+    /// this: …", with "everywhere" after "remember" for every project. Core's own rule (`brain/remember.rs`), kept
+    /// here only to say under a prompt that it asked and nothing was saved.
+    static func remembered(_ prompt: String) -> (everywhere: Bool, sentence: String)? {
+        func after(_ text: Substring, _ word: String) -> Substring? {
+            text.lowercased().hasPrefix(word) ? text.dropFirst(word.count) : nil
+        }
+        let text = Substring(prompt.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard var rest = after(after(text, "please ") ?? text, "remember") else { return nil }
+        let everywhere = after(rest, " everywhere")
+        rest = everywhere ?? rest
+        guard let said = (after(rest, ":") ?? after(rest, " this:"))?.trimmingCharacters(in: .whitespaces),
+            !said.contains("\n"), !said.hasSuffix("?"), said.split(separator: " ").count >= 2
+        else { return nil }
+        return (everywhere != nil, said.hasSuffix(".") || said.hasSuffix("!") ? said : said + ".")
+    }
+
     /// "a rule", "a how-to": the kind in the add field's prompt.
     static func one(_ kind: MemoryKind?) -> String { kind.map { "a \(name($0).lowercased())" } ?? "a memory" }
 
@@ -52,10 +77,11 @@ enum BrainWords {
     /// "Rule · You said it in “Fix the login redirect” · 12 Dec"; for one that needs a recheck, what put it in
     /// doubt: "Fact · compose.yaml changed 30 Dec"; for an archived one, since when: "Fact · Not told since 30 Dec".
     static func line(of memory: BrainMemory) -> String {
+        let kind = memory.note == true ? "Project Note" : name(memory.kind)
         let rest =
             memory.archivedAt.map { ["Not told since \(day($0))"] }
             ?? memory.recheck.map { ["\($0.file) changed \(day($0.at))"] }
-        return ([name(memory.kind)] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
+        return ([kind] + (rest ?? [source(of: memory), day(memory.createdAt)])).joined(separator: " · ")
     }
 
     /// The state of a memory an agent's change put in doubt.
@@ -96,11 +122,14 @@ enum BrainWords {
         }
     }
 
-    /// "Given to 14 sessions", or that no session was told it yet.
+    /// "Given to 14 sessions", or that no session was told it yet. One that only running sessions heard, with a
+    /// prompt, was given too.
     static func use(of memory: BrainMemory) -> String {
-        switch memory.given {
-        case 0: "Not given yet"
-        case 1: "Given to 1 session"
+        switch (memory.given, memory.matched ?? 0) {
+        case (0, 0): "Not given yet"
+        case (0, 1): "Given to 1 session, with a prompt"
+        case (0, let prompts): "Given to \(prompts) sessions, with a prompt"
+        case (1, _): "Given to 1 session"
         default: "Given to \(memory.given) sessions"
         }
     }

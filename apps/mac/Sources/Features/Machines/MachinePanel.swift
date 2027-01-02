@@ -113,20 +113,21 @@ struct MachinePanel: View {
     }
 }
 
-/// One plain well per slot: the session that holds it, or Free.
+/// One plain well per slot: the session that holds it, or Free. A session's row opens it.
 struct SlotWells: View {
     let runner: Runner
     let slots: SlotCount
+    @Environment(MachinesModel.self) private var model
 
     var body: some View {
         VStack(spacing: Space.s1) {
             ForEach(Array(slots.lights.enumerated()), id: \.offset) { _, session in
-                HStack(spacing: Space.s1h) {
+                let well = HStack(spacing: Space.s1h) {
                     if let session {
                         StatusDot(
                             color: session.state == .asking ? GlassInk.amber : GlassInk.live, size: StatusDot.small)
                         // The state in a word too, never by colour alone.
-                        Text(MachineFacts.stateWord(session.state)).fontWeight(.semibold)
+                        Text(session.phaseLabel).fontWeight(.semibold)
                             .foregroundStyle(session.state == .asking ? GlassInk.amberInk : GlassInk.live)
                         Text(session.title).fontWeight(.medium).foregroundStyle(GlassInk.primary).lineLimit(1)
                     } else {
@@ -138,15 +139,19 @@ struct SlotWells: View {
                 .padding(.horizontal, Space.s2h)
                 .frame(minHeight: Space.s8 + Space.s1)
                 .background(GlassInk.well, in: coreShape(Radius.control))
+                if let session { opens(session) { well } } else { well }
             }
             // The newest few: the machine's page lists them all, and a long list would push the panel off the window.
             ForEach(slots.ready.prefix(MapSize.panelReady), id: \.id) { session in
-                HStack(spacing: Space.s1h) {
-                    StatusDot(color: GlassInk.tertiary, size: StatusDot.small)
-                    Text("\(MachineFacts.stateWord(session.state)): \(session.title)").lineLimit(1)
-                    Spacer(minLength: 0)
+                opens(session) {
+                    HStack(spacing: Space.s1h) {
+                        StatusDot(color: GlassInk.tertiary, size: StatusDot.small)
+                        Text("\(session.phaseLabel): \(session.title)").lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
+                    .contentShape(Rectangle())
                 }
-                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .padding(.top, Space.s1)
             }
             if slots.ready.count > MapSize.panelReady {
@@ -156,6 +161,17 @@ struct SlotWells: View {
                     .padding(.top, Space.s1)
             }
         }
+    }
+
+    /// A session's row is a button: a click on it closed the panel and opened nothing (2027-01-01 walk).
+    private func opens(_ session: Session, @ViewBuilder row: () -> some View) -> some View {
+        Button {
+            model.openSession(session.id)
+        } label: {
+            row()
+        }
+        .buttonStyle(CoreQuietPressStyle())
+        .help("Open it: \(session.title)")
     }
 }
 

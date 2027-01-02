@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::decisions::model::Judged;
 
+/// The most characters of a request's command that go out with its decision.
+const ABOUT: usize = 200;
+
 /// How much a kind of decision may do without the person. Stored as its snake_case name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -82,7 +85,8 @@ pub struct Decision {
 }
 
 impl Decision {
-    /// The decision as the API shows it: without its facts, which can name private things.
+    /// The decision as the API shows it: without its facts, which can name private things. The
+    /// one that goes along is a request's command, which its request showed already.
     pub fn to_api(&self) -> api::Decision {
         api::Decision {
             id: self.id.clone().into(),
@@ -104,6 +108,15 @@ impl Decision {
             open: self.open,
             answer: self.answer.clone(),
             right: self.correct,
+            about: self.command(),
         }
+    }
+
+    /// The command a session's request was for, on one line.
+    fn command(&self) -> Option<String> {
+        let command = (self.facts["command"].as_str())
+            .filter(|_| self.kind == crate::decisions::permission::KIND.id)?;
+        let line = command.lines().next().unwrap_or_default();
+        Some(line.chars().take(ABOUT).collect())
     }
 }

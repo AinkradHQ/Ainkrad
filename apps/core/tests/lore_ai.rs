@@ -142,6 +142,7 @@ async fn an_ai_session_searches_reads_and_writes_as_itself(app: Application) {
     for v in versions.as_array().unwrap() {
         assert_eq!(v["device"], "AI Session · Harbor");
         assert_eq!(v["device_id"], runner.as_str());
+        assert_eq!(v["session_id"], ai.session.as_str());
     }
     // The owner's own saves keep the Mac's name.
     let mine = save(
@@ -152,6 +153,25 @@ async fn an_ai_session_searches_reads_and_writes_as_itself(app: Application) {
     )
     .await;
     mine.assert_ok().assert_json(json!({ "updated_by": "Box" }));
+
+    // A deleted session isn't offered to open.
+    db::table("sessions")
+        .filter(db::col("id").eq(ai.session.as_str()))
+        .update(db::values! { "state": "ended" })
+        .await
+        .unwrap();
+    app.delete(format!("/api/sessions/{}", ai.session))
+        .token(&owner)
+        .await
+        .assert_status(204);
+    let versions = app
+        .get(format!("/api/lore/notes/{id}/versions"))
+        .token(&owner)
+        .await
+        .json();
+    for v in versions.as_array().unwrap() {
+        assert!(v["session_id"].is_null());
+    }
 }
 
 #[laravel::test]

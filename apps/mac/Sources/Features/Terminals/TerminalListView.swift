@@ -256,6 +256,15 @@ private struct TerminalRow: View {
             .contentShape(coreShape(Radius.control))
         }
         .buttonStyle(.plain)
+        // End, where the age is, while the pointer is on the row: beside the row's button, not inside it.
+        .overlay(alignment: .trailing) {
+            if endShows {
+                CoreIconButton(symbol: "trash", label: "End “\(item.title)”…", destructive: true) {
+                    model.askEnd(item.id)
+                }
+                .padding(.trailing, Space.s3)
+            }
+        }
         .onHover { hover = $0 }
         .animation(Motion.out(Motion.hover), value: hover)
         .coreFlash(model.flashes[item.id])
@@ -265,7 +274,13 @@ private struct TerminalRow: View {
             "\(item.title), \(item.folder.label), \(look.word)\(shown ? ", \(TerminalUsageWords.of(model.usage(item.id), now: .now))" : "")"
         )
         .accessibilityHint("Opens the terminal")
+        // The trash button shows on pointer hover only.
+        .accessibilityActions {
+            if !item.state.isEnded { Button("End…") { model.askEnd(item.id) } }
+        }
     }
+
+    private var endShows: Bool { hover && !item.state.isEnded }
 
     private func wide(_ look: TerminalLook) -> some View {
         HStack(spacing: Space.s3) {
@@ -353,6 +368,6 @@ private struct TerminalRow: View {
             Text(RelativeAge.short(item.startedAt, now: context.date)).coreFont(size: MacTextSize.meta)
                 .monospacedDigit().foregroundStyle(GlassInk.tertiary).lineLimit(1)
         }
-        .opacity(fade)
+        .opacity(endShows ? 0 : fade)
     }
 }

@@ -77,6 +77,10 @@ pub struct StartRepo {
     /// The branch it starts from; the session's `base` when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// A branch origin already has, to go on with: it is checked out, instead of nothing (the
+    /// agent then makes its own branches). `base` stays what its changes are measured against.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// A stored agent login: env vars (Claude's token) and/or files (Codex's `auth.json`, base64).
@@ -110,7 +114,9 @@ impl std::fmt::Debug for Login {
 /// Core's GitHub tokens for a job. `Debug` never prints them.
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHub {
-    /// An OAuth token with `repo` scope: for `gh`, and for any repo whose owner `owners` lacks.
+    /// For `gh`, and for any repo whose owner `owners` lacks: a GitHub App's token for the
+    /// session's repos (see `expires_at`), else the person's own, with `repo` scope.
+    /// Empty for a session with no GitHub repo under a GitHub App: a name and email, no login.
     pub token: String,
     /// The token for each repo owner (lowercase) Core has a connection for, when a job's repos
     /// have different owners.
@@ -120,6 +126,11 @@ pub struct GitHub {
     /// machine falls back to its own git identity, or Ainkrad.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<GitIdentity>,
+    /// When `token` ends, in unix seconds, for one that does (a GitHub App's): the machine asks
+    /// for another ten minutes before. A time, not what is left, so a start that waits for a slot
+    /// doesn't read as fresher than it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
 }
 
 /// A git author: the account's name (its login when it has none) and an email GitHub links to it.

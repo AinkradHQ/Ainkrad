@@ -5,15 +5,19 @@ import SwiftUI
 /// "Trust": one card per decision type, where the person sets how much it may do without them. Its other side is
 /// the catalog of decision models.
 struct TrustIsland: View {
+    /// Its own "Trust | Models" switch; off where the screen's tabs already pick the side.
+    var switcher = true
     @Environment(DecisionsModel.self) private var model
 
     var body: some View {
         let models = model.side == .models
         // No line under the title: beside the switch it was cut short in the column.
         CoreIsland(models ? "Models" : "Trust", fill: false) {
-            CoreSegmented(
-                "Trust or models", segments: [CoreSegment(.trust, "Trust"), CoreSegment(.models, "Models")],
-                selection: Bindable(model).side, small: true)
+            if switcher {
+                CoreSegmented(
+                    "Trust or models", segments: [CoreSegment(.trust, "Trust"), CoreSegment(.models, "Models")],
+                    selection: Bindable(model).side, small: true)
+            }
         } content: {
             if models {
                 ModelCatalog()
@@ -52,6 +56,11 @@ private struct TrustCard: View {
                 selection: Binding(get: { kind.level }, set: { model.set($0, for: kind) }), fill: true, small: true
             )
             .help(DecisionWords.help(kind.level))
+            // What the level does today, in view: three buttons alone left it to a guess. Act says it in its note.
+            if kind.level != .act {
+                Text("\(DecisionWords.help(kind.level)).").coreFont(size: MacTextSize.detail)
+                    .foregroundStyle(GlassInk.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             VStack(alignment: .leading, spacing: Space.s1h) {
                 HStack {
                     Text(DecisionWords.headline(evidence)).coreFont(size: MacTextSize.body, weight: .semibold)
@@ -67,7 +76,7 @@ private struct TrustCard: View {
             }
             note
             if let state = kind.model { KindModelBox(kind: kind, state: state) }
-            if open { EvidenceFacts(evidence: evidence) }
+            if open { EvidenceFacts(kind: kind) }
             HStack {
                 Button(open ? "Hide Evidence" : "Evidence") { model.evidence = open ? nil : kind.id }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
@@ -100,7 +109,10 @@ private struct TrustCard: View {
                 symbol: "checkmark",
                 text: "Ready to act by itself. It would still ask you about 1 in \(kind.spotIn) as a spot check.")
         } else {
-            TrustNote(symbol: "chart.bar", text: DecisionWords.notReady(kind))
+            TrustNote(
+                symbol: "chart.bar",
+                text: DecisionWords.notReady(
+                    kind, pace: DecisionWords.pace(of: kind, in: model.stores.decisions.records)))
         }
     }
 }
@@ -120,18 +132,27 @@ struct TrustNote: View {
     }
 }
 
-/// Where a type's checked decisions came from.
+/// Where a type's checked decisions came from, and what it takes before it may act.
 struct EvidenceFacts: View {
-    let evidence: Components.Schemas.DecisionEvidence
+    let kind: DecisionKind
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
+        let evidence = kind.evidence
         VStack(spacing: Space.half) {
             InfoRow(nil, "Blind checks", "\(evidence.blind)") { EmptyView() }
             InfoRow(nil, "Spot checks after it acted", "\(evidence.spot)") { EmptyView() }
-            InfoRow(nil, "Suggestions you changed", "\(evidence.checked - evidence.blind - evidence.spot)") {
-                EmptyView()
-            }
+            // A suggestion changed, and a machine asked for over Ainkrad's pick.
+            InfoRow(nil, "Picks you changed", "\(evidence.checked - evidence.blind - evidence.spot)") { EmptyView() }
             InfoRow(nil, "Right", "\(evidence.right) of \(evidence.checked)") { EmptyView() }
+            InfoRow(nil, "Before it may act", "\(evidence.needed) checked, at least \(evidence.target)% right") {
+                // A session's requests keep the full bar, whatever Settings says.
+                if kind.id != DecisionWords.permission {
+                    Button("Change…") { shell.showSettings(.decisions) }
+                        .buttonStyle(CoreButtonStyle(.plain, size: .small))
+                        .help("How sure Ainkrad must be, in Settings › Decisions")
+                }
+            }
         }
     }
 }

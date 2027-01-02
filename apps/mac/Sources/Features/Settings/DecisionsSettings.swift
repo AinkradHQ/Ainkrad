@@ -12,6 +12,7 @@ struct DecisionsSettings: View {
     private static let dollars = [0.25, 0.5, 1, 2, 5, 10, 25]
     private static let idle = [5, 15, 30, 60, 0]
     private static let refusals = [2, 3, 5]
+    private static let targets = [95, 90, 80]
 
     var body: some View {
         let autonomy = model.autonomy
@@ -35,8 +36,25 @@ struct DecisionsSettings: View {
             }
             .settingsCard("models")
             GlassSection(
-                "Away", sub: "What Ainkrad answers when you are not there", symbol: "figure.walk.departure",
+                "Trust", sub: "What a decision type must show before it may act by itself", symbol: "checkmark.seal",
                 hue: .accent, index: 1
+            ) {
+                CoreSettingLine(
+                    "How sure Ainkrad must be",
+                    sub: "From your checked decisions, counted with care: 95% takes 59 of them, 90% takes 29, 80% "
+                        + "takes 14. Raising it moves a type that acts on less back to Suggest. Permission requests "
+                        + "always need 95%."
+                ) {
+                    select(
+                        "How sure Ainkrad must be", autonomy?.target, among: Self.targets,
+                        title: { "At least \($0)% right" }
+                    ) { model.update(.init(target: $0)) }
+                }
+            }
+            .settingsCard("trust")
+            GlassSection(
+                "Away", sub: "What Ainkrad answers when you are not there", symbol: "figure.walk.departure",
+                hue: .accent, index: 2
             ) {
                 CoreSettingLine(
                     "Turn Away on when I’m idle",
@@ -74,10 +92,6 @@ struct DecisionsSettings: View {
                 }
             }
             .settingsCard("away")
-            GlassSection(
-                "Notifications", sub: "When Ainkrad tells you about a decision", symbol: "bell", hue: .accent, index: 2
-            ) { AlertSwitches(kinds: [.decisionWaits]) }
-            .settingsCard("notifications")
         }
         // Until Core says how it is set.
         .disabled(autonomy == nil)

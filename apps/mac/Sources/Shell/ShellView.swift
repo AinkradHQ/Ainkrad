@@ -76,7 +76,8 @@ struct ShellView: View {
         }
         .coreAnimation(Motion.out(Motion.move), value: lock.state)
         .onChange(of: setup.visible || lock.locked, initial: true) { _, held in shell.locked = held }
-        .coreToast($shell.toast)
+        // Under the top bar: inside it, a toast sat on the tab titles.
+        .coreToast($shell.toast, top: TopBar.height)
         .background(SwipeCatcher(active: shell.stripInFront) { shell.step($0) })
         .background(ShellKeys(shell: shell))
     }
@@ -86,6 +87,20 @@ struct ShellView: View {
 /// (widgets come later). The name is the first name of the Mac account; without one it greets without a name. It rises
 /// in when the desktop shows.
 struct Greeting: View {
+    /// What waits, in one line: "2 need you · 4 AI Sessions ready to review". Nil when nothing does: the desktop
+    /// showed none of it (2027-01-01 walk).
+    static func waits(needing: Int, ready: Int) -> String? {
+        let parts = [
+            needing > 0 ? "\(needing) need\(needing == 1 ? "s" : "") you" : nil,
+            ready > 0 ? "\(ready) AI Session\(ready == 1 ? "" : "s") ready to review" : nil,
+        ]
+        .compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// A waiting decision is not in AI Sessions: the bell lists all that waits, so it opens then.
+    static func opensBell(_ asks: [ShellItem]) -> Bool { asks.contains { $0.decision != nil } }
+
     @Environment(ShellModel.self) private var shell
     @Environment(SetupModel.self) private var setup
     @ObservedObject private var shortcuts = ShortcutStore.shared
@@ -113,6 +128,15 @@ struct Greeting: View {
                         }
                         .coreFont(size: MacTextSize.row)
                         .opacity(0.85)
+                    }
+                    if !setup.visible, let waits = Self.waits(needing: shell.asks?.count ?? 0, ready: shell.ready) {
+                        let bell = Self.opensBell(shell.asks ?? [])
+                        Button(waits) {
+                            if bell { shell.openMenu = .asks } else { shell.go(.sessions) }
+                        }
+                        .buttonStyle(CoreButtonStyle(.plain))
+                        .coreFont(size: MacTextSize.row)
+                        .help(bell ? "See what needs you" : "Open AI Sessions")
                     }
                     if !setup.visible { GetStarted().padding(.top, Space.s6) }
                 }

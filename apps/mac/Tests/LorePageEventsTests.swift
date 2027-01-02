@@ -99,6 +99,22 @@ struct LorePageEventsTests {
         #expect(!source.asked.contains("save rel \(old + 1)"))
     }
 
+    /// The page typed on while this Mac's own save was on its way, and names the version before it: the words go on the
+    /// version that save made, so Core never takes this Mac's next save for a second writer (2027-01-01 walk).
+    @Test func typingOnThisMacsOwnEarlierVersionIsSavedFromItsNewest() async {
+        let source = FakeLoreSource()
+        let model = await opened(source)
+        let old = model.coreVersion
+        LorePage.handle(.changed(noteID: "rel", markdown: model.text + "\none", baseVersion: old), model: model)
+        #expect(await until { source.saved.count == 1 && model.saver.pending.isEmpty })
+        LorePage.handle(.changed(noteID: "rel", markdown: model.text + "\ntwo", baseVersion: old), model: model)
+        #expect(await until { source.saved.count == 2 })
+        #expect(source.saved.map(\.base) == [old, old + 1])
+        LorePage.handle(.changed(noteID: "rel", markdown: model.text + "\nthree", baseVersion: old), model: model)
+        #expect(await until { source.saved.count == 3 })
+        #expect(source.saved[2].base == old + 2)
+    }
+
     /// The bridge carries the versions both ways: the document's, and the one the page's typing is based on.
     @Test func theBridgeCarriesTheVersions() throws {
         let event = NoteEditorEvent(body: [

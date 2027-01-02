@@ -43,7 +43,7 @@ enum Prefs {
 
     /// Notifications and machine alerts: one switch per kind.
     enum Alert: String, CaseIterable, Sendable {
-        case needsYou, finished, failed, machineOffline, agentLoggedOut, decisionWaits
+        case needsYou, finished, failed, checksFailed, decisionWaits, machineOffline, agentLoggedOut, coreUpdated
 
         /// Every kind starts on, except an agent logging out (the mockup's seed).
         var pref: Pref<Bool> { Pref(key: "mac.alerts.\(rawValue)", initial: self != .agentLoggedOut) }
@@ -96,23 +96,44 @@ enum Prefs {
         return prefix.isEmpty || prefixProblem(prefix) != nil ? nil : prefix
     }
 
-    /// Why a branch prefix can't start a git branch name, or nil when it can. The same rules as Core's
-    /// `branch_prefix_ok` (`apps/core/src/sessions.rs`): at most 40 characters (before trimming, as Core counts), and
-    /// with an `x` after it, no space, control or `~^:?*[\`, no `..`, `@{`, `//` or `.lock/`, no part starting with `.`,
-    /// not starting with `-` or `/`.
+    /// Why a branch prefix can't start a branch name, or nil when it can. The same rules as Core's
+    /// `branch_names::prefix_ok` (`apps/core/src/branch_names.rs`), at most 40 characters.
     static func prefixProblem(_ typed: String) -> String? {
         let prefix = typed.trimmingCharacters(in: .whitespaces)
         guard !prefix.isEmpty else { return nil }
-        if typed.count > 40 { return "Keep it to 40 characters." }
+        if typed.unicodeScalars.count > 40 { return "Keep it to 40 characters." }
+        return startsBranch(prefix) ? nil : "Use a name git accepts for a branch, like ainkrad/."
+    }
+
+    /// Why a typed base can't be a branch name, or nil when it can (or is empty). Core's `branch_names::ok`.
+    static func branchProblem(_ typed: String) -> String? {
+        let name = typed.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        if name.unicodeScalars.count > 255 { return "Keep it to 255 characters." }
+        let whole = name != "@" && !name.hasSuffix("/") && !name.hasSuffix(".") && !name.hasSuffix(".lock")
+        return whole && startsBranch(name)
+            ? nil : "Use a branch name git accepts, without spaces, quotes or symbols like $ ; | &."
+    }
+
+    /// Characters Core takes in no branch name: git's, the backtick, and those a shell would act on.
+    private static let refusedInBranches = Set(" ~^:?*[\\`$;|&<>(){}!'\"".unicodeScalars)
+
+    /// Zero-width and text-direction characters: they make a name read as another one.
+    private static let unseen: [ClosedRange<UInt32>] = [
+        0x061C...0x061C, 0x180E...0x180E, 0x200B...0x200F, 0x202A...0x202E, 0x2060...0x2069, 0xFEFF...0xFEFF,
+    ]
+
+    private static func startsBranch(_ prefix: String) -> Bool {
         let name = prefix + "x"
         let refused =
             name.hasPrefix("-") || name.hasPrefix("/")
-            || name.unicodeScalars.contains {
-                $0.value < 0x20 || $0.value == 0x7F || " ~^:?*[\\".unicodeScalars.contains($0)
+            || name.unicodeScalars.contains { scalar in
+                scalar.properties.generalCategory == .control || scalar.properties.isWhitespace
+                    || refusedInBranches.contains(scalar) || unseen.contains { $0.contains(scalar.value) }
             }
             || ["..", "@{", "//", ".lock/"].contains { name.contains($0) }
             || name.split(separator: "/", omittingEmptySubsequences: false).contains { $0.hasPrefix(".") }
-        return refused ? "Use a name git accepts for a branch, like ainkrad/." : nil
+        return !refused
     }
 
     static func staleDays(_ defaults: UserDefaults) -> Int { clampedStale(staleDays.read(defaults)) }

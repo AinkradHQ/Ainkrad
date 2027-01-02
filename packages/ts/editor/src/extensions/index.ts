@@ -2,6 +2,7 @@
 // image, note link, colours, raw Markdown), with their views. Shared by the page (main.ts) and the serializer tests.
 import { Extension, InputRule, Mark, Node, mergeAttributes, type AnyExtension } from '@tiptap/core'
 import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
+import type { Node as PMNode, NodeType } from '@tiptap/pm/model'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
 import CodeBlock from '@tiptap/extension-code-block'
@@ -88,6 +89,95 @@ const Keys = Extension.create({
       },
     }
   },
+})
+
+/** A marker typed at the start of a list item is about the item, never words in it: the next lines of typed Markdown
+ *  kept a literal "- " and "- [ ]" inside the bullet, saved escaped (2027-01-01 walk). "- " makes a to-do a bullet
+ *  where the list holds both, "[ ] " makes a bullet a to-do. ⌫ straight after keeps the typed words. */
+const ItemMarkers = Extension.create({
+  name: 'itemMarkers',
+  priority: 1000,
+  addInputRules() {
+    const { nodes } = this.editor.schema
+    type Becomes = { type: NodeType; attrs?: Record<string, unknown> } | null
+    const rule = (find: RegExp, becomes: (list: string, item: PMNode, typed: string) => Becomes) =>
+      new InputRule({
+        find,
+        handler: ({ state, range, match }) => {
+          const $at = state.doc.resolve(range.from)
+          const d = $at.depth
+          if (d < 3 || $at.index(d - 1) !== 0) return null
+          const item = $at.node(d - 1)
+          if (item.type !== nodes.listItem && item.type !== nodes.taskItem) return null
+          const to = becomes($at.node(d - 2).type.name, item, match[1] ?? '')
+          if (!to) return null
+          state.tr.delete(range.from, range.to).setNodeMarkup($at.before(d - 1), to.type, to.attrs)
+        },
+      })
+    return [
+      rule(/^[-*+]\s$/, (list, item) =>
+        list === 'bulletList' ? { type: nodes.listItem } : list === 'taskList' ? item : null,
+      ),
+      rule(/^\d{1,3}[.)]\s$/, (list, item) => (list === 'orderedList' ? item : null)),
+      rule(/^\[([ xX]?)\]\s$/, (list, _item, mark) =>
+        list === 'orderedList' ? null : { type: nodes.taskItem, attrs: { checked: /x/i.test(mark) } },
+      ),
+    ]
+  },
+})
+
+/** Where a template's `{{placeholder}}`s are, outside code blocks and inline code. */
+export function fields(doc: PMNode): { from: number; to: number }[] {
+  const out: { from: number; to: number }[] = []
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true
+    if (node.type.spec.code) return false
+    for (const m of node.textBetween(0, node.content.size, undefined, '\ufffc').matchAll(/\{\{[^{}\n]+\}\}/g)) {
+      const from = pos + 1 + m.index
+      const to = from + m[0].length
+      if (!doc.rangeHasMark(from, to, doc.type.schema.marks.code)) out.push({ from, to })
+    }
+    return false
+  })
+  return out
+}
+
+/** A template's placeholders are fields: Tab and ⇧Tab select the next and the one before, and typing replaces it
+ *  (2027-01-01 walk: they were plain braces to delete by hand). Tab keeps its own work in code and tables, and with
+ *  the caret at the start of a list item, where it indents. */
+const Fields = Extension.create({
+  name: 'fields',
+  priority: 1000,
+  addKeyboardShortcuts() {
+    const step = (back: boolean) => () => {
+      const { from, to, empty, $from } = this.editor.state.selection
+      if ($from.parent.type.spec.code) return false
+      for (let d = $from.depth; d > 0; d--) {
+        const name = $from.node(d).type.name
+        if (name === 'table') return false
+        if (empty && !$from.parentOffset && (name === 'listItem' || name === 'taskItem')) return false
+      }
+      const all = fields(this.editor.state.doc)
+      if (!all.length) return false
+      // Round again at either end.
+      const next = back
+        ? ([...all].reverse().find((f) => f.to <= from) ?? all.at(-1)!)
+        : (all.find((f) => f.from >= to) ?? all[0])
+      return this.editor.chain().setTextSelection(next).scrollIntoView().run()
+    }
+    return { Tab: step(false), 'Shift-Tab': step(true) }
+  },
+  addProseMirrorPlugins: () => [
+    new Plugin({
+      props: {
+        decorations: (state) =>
+          DecorationSet.create(
+            state.doc,
+            fields(state.doc).map((f) => Decoration.inline(f.from, f.to, { class: 'field' })),
+          ),
+      },
+    }),
+  ],
 })
 
 /** Tab never leaves the page: in a list it indents (the list items' own keys run first), in code it is a tab
@@ -178,6 +268,8 @@ export function extensions(): AnyExtension[] {
     RawInline,
     ListTightness,
     Keys,
+    ItemMarkers,
+    Fields,
     KeepTab,
     Direction,
     Placeholder.configure({

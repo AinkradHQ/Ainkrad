@@ -54,6 +54,9 @@ files = ["auth.json"]
 [agents.opencode]
 name = "OpenCode"
 command = ["opencode", "acp"]
+# OpenCode allows every tool unless told otherwise, so each session runs it with a config that asks
+# before edits, commands, the web and paths outside its folder. To use your own, set
+# env = { OPENCODE_CONFIG_CONTENT = "…" } here: the app then can't say whether it asks.
 
 # OpenCode keeps its sign-ins in its own database: an export of them is the login, loaded into
 # each session's database and read back after it (`opencode_store`). Provider keys, added in the

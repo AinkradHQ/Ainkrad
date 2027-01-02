@@ -42,6 +42,16 @@ pub async fn linked(app: &Application, token: &str) -> Socket {
 
 /// A machine's link that reports `agents`, has said hello and read its welcome.
 pub async fn linked_with(app: &Application, token: &str, agents: Value) -> Socket {
+    link(app, token, agents, Some(true)).await
+}
+
+/// A link from a machine that can't take a new GitHub token while a session runs.
+pub async fn linked_old(app: &Application, token: &str) -> Socket {
+    let agents = serde_json::json!([{ "id": "codex", "name": "Codex", "ready": true }]);
+    link(app, token, agents, None).await
+}
+
+async fn link(app: &Application, token: &str, agents: Value, renews: Option<bool>) -> Socket {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = format!("ws://{}/api/runner/link", listener.local_addr().unwrap());
     let router = app.clone().into_router();
@@ -58,6 +68,8 @@ pub async fn linked_with(app: &Application, token: &str, agents: Value) -> Socke
         sessions: vec![],
         slots: None,
         memory_mb: None,
+        tools: None,
+        renews_github: renews,
         terminals: vec![],
         api: None,
         update: None,
@@ -149,8 +161,13 @@ pub async fn said(machine: &mut Socket, session: &str, first: u64, rows: &[Value
 /// Lets `kind` act: 59 checked decisions the person agreed with, then the level. No spot checks
 /// after it, so what the kind decides happens at once.
 pub async fn acting(app: &Application, token: &str, kind: &str) {
+    acting_on(app, token, kind, 59).await;
+}
+
+/// [`acting`], on `checks` checked decisions: as few as the person's target lets a kind act on.
+pub async fn acting_on(app: &Application, token: &str, kind: &str, checks: u32) {
     use app::models::{Ask, Decision, Level};
-    for count in 0..59 {
+    for count in 0..checks {
         laravel::model::create!(Decision {
             // Sorts before real ids, so the newest decision is still a real one.
             id: format!("dec_00_{kind}_{count}"),
@@ -158,7 +175,7 @@ pub async fn acting(app: &Application, token: &str, kind: &str) {
             subject: None::<String>,
             level: Level::Suggest,
             decider: "rules",
-            rules: 1,
+            rules: app::decisions::kind(kind).unwrap().rules,
             facts: json!({}),
             candidates: laravel::db::Json(vec![]),
             chosen: Some("a".to_owned()),

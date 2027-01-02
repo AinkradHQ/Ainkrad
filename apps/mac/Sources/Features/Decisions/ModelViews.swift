@@ -58,7 +58,7 @@ struct ModelCatalog: View {
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: Space.s2)
-                Button("Limits…") { shell.settings.open(.decisions) }
+                Button("Limits…") { shell.showSettings(.decisions) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help("Set the day’s limits in Settings")
             }
@@ -168,7 +168,8 @@ struct KindModelBox: View {
     }
 }
 
-/// Add or change a decision model. Test saves it first: Core asks a model as it holds it.
+/// Add or change a decision model. Test saves it first (Core asks a model as it holds it), and the sheet still adds
+/// it: Cancel takes a model that was only tried away again.
 struct ModelSheet: View {
     @Binding var draft: ModelDraft
     @Environment(DecisionsModel.self) private var model
@@ -176,7 +177,7 @@ struct ModelSheet: View {
 
     var body: some View {
         CoreSheet(
-            draft.model == nil ? "Add a Model" : "Change the Model", symbol: "sparkles",
+            draft.adds ? "Add a Model" : "Change the Model", symbol: "sparkles",
             subtitle: "A decision model answers a yes-or-no question with how sure it is. Any model that can be "
                 + "asked one of these ways works."
         ) {
@@ -213,16 +214,19 @@ struct ModelSheet: View {
             // Not while it is saved or tested: the answer would be about a model the fields no longer show.
             .disabled(model.asking)
         } footer: {
-            if draft.model != nil {
+            if !draft.adds {
                 // Short: four buttons share the row, and the confirmation names the model.
                 Button("Delete…") { deleting = true }.buttonStyle(CoreButtonStyle(.danger))
             }
             CoreDialogFooter(
-                cancel: CoreAction("Cancel", key: .cancel) { model.editing = nil },
-                primary: CoreAction(draft.model == nil ? "Add Model" : "Save", key: .primary, enabled: draft.complete) {
+                cancel: CoreAction("Cancel", key: .cancel) { model.cancelModel() },
+                primary: CoreAction(draft.adds ? "Add Model" : "Save", key: .primary, enabled: draft.complete) {
                     model.saveModel(test: false)
                 },
-                alternate: CoreAction("Test", key: .command, enabled: draft.complete) { model.saveModel(test: true) },
+                // The answer can take ten seconds: the button says what the greyed fields wait for.
+                alternate: CoreAction(model.testing ? "Testing…" : "Test", key: .command, enabled: draft.complete) {
+                    model.saveModel(test: true)
+                },
                 busy: model.asking)
         }
         .coreConfirm(

@@ -30,23 +30,28 @@ struct DecisionsScreen: View {
                         }
                     } else {
                         HStack(spacing: Space.s2) {
+                            // One row of tabs: "Trust" held a second "Trust | Models" switch inside it.
                             CoreTabs(
                                 "Decisions",
                                 tabs: [
-                                    CoreTab(.forYou, "Waiting and Recent", count: waitingCount, attention: true),
-                                    CoreTab(.trust, "Trust"),
-                                ], selection: $model.tab)
+                                    CoreTab(Top.forYou, "Waiting and Recent", count: waitingCount, attention: true),
+                                    CoreTab(Top.trust, "Trust"), CoreTab(Top.models, "Models"),
+                                ], selection: top)
                             Spacer(minLength: Space.s2)
-                            AwayButton()
+                            // While away, the notice above holds the one way back.
+                            if model.autonomy?.away != true { AwayButton() }
                         }
-                        if model.tab == .forYou { forYou } else { TrustIsland() }
+                        if model.tab == .forYou { forYou } else { TrustIsland(switcher: false) }
                     }
                 }
                 .padding(Space.s6)
                 .frame(width: proxy.size.width, alignment: .topLeading)
             }
             // Narrowed onto Waiting and Recent: the models left the view, as when their tab is left.
-            .onChange(of: wide, initial: true) { if !wide, model.tab != .trust { model.side = .trust } }
+            .onChange(of: wide, initial: true) {
+                model.wide = wide
+                if !wide, model.tab != .trust { model.side = .trust }
+            }
         }
         .focusable()
         .focusEffectDisabled()
@@ -60,7 +65,7 @@ struct DecisionsScreen: View {
         }
         .onKeyPress(.return, phases: .down) { press in
             press.modifiers.held.isEmpty
-                ? key { model.revealedInView ? model.dismiss() : model.acceptPick() } : .ignored
+                ? key { model.revealedInView ? model.dismiss() : accept() } : .ignored
         }
         .onKeyPress(characters: .decimalDigits, phases: .down) { press in
             guard press.modifiers.held.isEmpty, let number = Int(press.characters) else { return .ignored }
@@ -77,13 +82,19 @@ struct DecisionsScreen: View {
             return true
         }
         .background { keys }
+        .onChange(of: model.current?.id) { model.inViewChanged() }
         .onChange(of: findFocused) { model.searching = findFocused }
         .coreModal(item: $model.promoting) { kind in PromoteSheet(kind: kind) }
         // The sheet stays while Core tries the model: the try goes on, and it would decide behind a closed sheet.
         .coreModal(item: Binding(get: { model.deciding }, set: { if !model.asking { model.deciding = $0 } })) { kind in
             DecideSheet(kind: kind)
         }
-        .coreModal(item: $model.editing) { draft in
+        // Esc closes it as Cancel does: a model that was only tried goes away again.
+        .coreModal(
+            item: Binding(
+                get: { model.editing },
+                set: { if let draft = $0 { model.editing = draft } else { model.cancelModel() } })
+        ) { draft in
             // The sheet edits the model's own draft: Test fills its result in while it stays open.
             ModelSheet(draft: Binding(get: { model.editing ?? draft }, set: { model.editing = $0 }))
         }
@@ -91,7 +102,19 @@ struct DecisionsScreen: View {
 
     private var focused: Bool { shell.takesKeys(.decisions) }
 
-    private var waitingCount: String? { model.waiting.isEmpty ? nil : "\(model.waiting.count)" }
+    /// The narrow layout's tabs: the Trust column's two sides are a tab each.
+    private enum Top { case forYou, trust, models }
+
+    private var top: Binding<Top> {
+        Binding {
+            model.tab == .forYou ? .forYou : model.side == .models ? .models : .trust
+        } set: { top in
+            model.tab = top == .forYou ? .forYou : .trust
+            model.side = top == .models ? .models : .trust
+        }
+    }
+
+    private var waitingCount: String? { model.waitingCount == 0 ? nil : "\(model.waitingCount)" }
 
     /// Narrow, the header has room for one button beside the search: Away moves to the tabs' row.
     private func header(wide: Bool) -> some View {
@@ -101,7 +124,7 @@ struct DecisionsScreen: View {
                 height: MacSize.controlLg)
         } action: {
             HStack(spacing: Space.s2) {
-                if wide { AwayButton() }
+                if wide, model.autonomy?.away != true { AwayButton() }
                 PauseButton()
             }
         }
@@ -111,7 +134,7 @@ struct DecisionsScreen: View {
     private var summary: String {
         if model.paused == true { return "Autonomy is paused: everything asks you first" }
         if model.autonomy?.away == true { return "You’re away: Ainkrad answers what your rules allow" }
-        let waiting = model.waiting.count { $0.open }
+        let waiting = model.waitingCount
         let acting = model.kinds.count { $0.level == .act }
         return [
             waiting == 0 ? "Nothing waiting" : "\(waiting) waiting for you",
@@ -134,9 +157,18 @@ struct DecisionsScreen: View {
         }
     }
 
-    /// A key on the waiting decisions, only while no text is being edited.
+    /// Return: takes Ainkrad's pick, or opens the session where the request is answered.
+    private func accept() {
+        if let session = model.current.flatMap(DecisionWords.sessionToAnswerIn) {
+            shell.perform(.openSession(id: session))
+        } else {
+            model.acceptPick()
+        }
+    }
+
+    /// A key on the waiting decisions, only while no text is being edited and nothing lies over them.
     private func key(_ act: () -> Void) -> KeyPress.Result {
-        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        guard shell.answersKeys(Route.decisions), NSApp.keyWindow?.isTyping != true else { return .ignored }
         act()
         return .handled
     }

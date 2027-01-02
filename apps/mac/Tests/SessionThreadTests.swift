@@ -20,6 +20,53 @@ struct SessionThreadTests {
         return SessionTimeline(rows: decoded)
     }
 
+    @Test func theLastAnswerIsWhatCopyTakes() throws {
+        let first = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"First."}}"#
+        let last = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"All **done**."}}"#
+        let items = try timeline([
+            (0, "user", #"{"text":"Go"}"#), (1, "acp", first), (2, "user", #"{"text":"Again"}"#), (3, "acp", last),
+            (4, "user", #"{"text":"Thanks"}"#),
+        ])
+        .items
+        #expect(SessionActions.lastAnswer(items) == "All **done**.")
+        #expect(SessionActions.lastAnswer([]) == nil)
+    }
+
+    @Test func usageReadsAsOneCountAndASentence() {
+        func session(input: Int, output: Int, cached: Int?) -> Session {
+            let at = Date(timeIntervalSince1970: 1_797_087_600)
+            return Session(
+                id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .waiting,
+                branch: nil, branches: [], mode: nil, pendingAsk: nil,
+                usage: .init(input: input, output: output, cached: cached, costUsd: nil), error: nil, archived: false,
+                createdAt: at, updatedAt: at)
+        }
+        let words = session(input: 63, output: 18_044, cached: 2_171_890).tokenWords
+        #expect(words?.total == "18.1k")
+        #expect(words?.note == "Plus 2.2M through the prompt cache, mostly re-read at a lower price.")
+        #expect(session(input: 63, output: 12, cached: nil).tokenWords?.note == "63 read, 12 written.")
+        #expect(session(input: 0, output: 0, cached: nil).tokenWords == nil)
+        #expect(session(input: 999_999, output: 0, cached: nil).tokenWords?.total == "1.0M")
+    }
+
+    @Test func aLineOfTheHistoryIsFoundInTheBlockThatHoldsIt() throws {
+        let read =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Read a.ts","kind":"read","status":"completed"}"#
+        let said = #"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Done."}}"#
+        let blocks = ThreadBlock.blocks(
+            try timeline([
+                (0, "user", #"{"text":"Go"}"#), (1, "acp", read), (2, "acp", read), (3, "acp", said),
+                (9, "user", #"{"text":"Again"}"#),
+            ])
+            .items)
+        #expect(blocks.map(\.id) == [1, 2, 4, 5])
+        // A row inside a run of work lands on its card; one past the end, on the last block.
+        #expect(ThreadBlock.index(holding: 3, in: blocks) == 1)
+        #expect(ThreadBlock.index(holding: 5, in: blocks) == 3)
+        #expect(ThreadBlock.index(holding: 40, in: blocks) == 3)
+        #expect(ThreadBlock.index(holding: 0, in: blocks) == nil)
+    }
+
     @Test func thinkingAndWorkCarryHowLongTheyTook() throws {
         let thought = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Hmm"}}"#
         let more = #"{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":" ok"}}"#
@@ -74,16 +121,16 @@ struct SessionThreadTests {
         }
         let steps = rows.compactMap(\.step)
         #expect(steps.count == 3)
-        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "ls -la api/"])
+        #expect(steps.map(StepText.title) == ["Read go.mod", "Searched files", "Listed files"])
         #expect(steps.map(StepText.detail) == [nil, nil, nil])
-        // A two-line script shows both lines in its one-line row.
+        // A two-line script reads as one sentence.
         let script = try timeline([
             (
                 0, "acp",
                 #"{"sessionUpdate":"tool_call","toolCallId":"s","title":"ls\nwc -l README.md","kind":"execute","status":"completed"}"#
             )
         ])
-        #expect(script.steps.map(StepText.title) == ["ls; wc -l README.md"])
+        #expect(script.steps.map(StepText.title) == ["Listed files"])
         let search = try timeline([
             (
                 0, "acp",
@@ -91,6 +138,15 @@ struct SessionThreadTests {
             )
         ])
         #expect(search.steps.map(StepText.title) == ["Loaded a tool"])
+        // The agent's own plan file is "the plan", not a path in the person's home folder.
+        let file = "/Users/ada/.claude/plans/quiet-harbor.md"
+        let plan = try timeline([
+            (
+                0, "acp",
+                #"{"sessionUpdate":"tool_call","toolCallId":"p","title":"Write \#(file)","kind":"edit","status":"completed","locations":[{"path":"\#(file)"}]}"#
+            )
+        ])
+        #expect(plan.steps.map(StepText.title) == ["Wrote the plan"])
     }
 
     /// An answer of only whitespace between a thought and its step isn't a block, so the card stays whole.
@@ -197,6 +253,76 @@ struct SessionThreadTests {
         }
         #expect(open.plan == "1. Add tests\n2. Fix it")
         #expect(Session.askLine(kind: open.kind?.rawValue, title: open.title) == "Has a plan, and wants to start on it")
+    }
+
+    @Test func aPlanAnswerNamesAModeOnlyWhenTheAgentsWordsDo() throws {
+        let options =
+            #"[{"option_id":"a","name":"Yes, and auto-accept edits","kind":"allow_always"},{"option_id":"b","name":"Yes, and don't ask again","kind":"allow_always"}]"#
+        let ask = #"{"ask_id":"q1","tool_call":{"toolCallId":"t1","kind":"switch_mode"},"options":\#(options)}"#
+        let open = try #require(try timeline([(0, "ask", ask)]).openAsk)
+        #expect(open.options.map { PlanAnswer($0).title } == ["Approve and accept edits", "Yes, and don't ask again"])
+    }
+
+    @Test func theCardHoldsAWholePlanOnlyWhenItIsShort() {
+        #expect(PlanExcerpt.isWhole("1\n2\n\n3\n4\n5"))
+        #expect(!PlanExcerpt.isWhole("1\n2\n3\n4\n5\n6"))
+        #expect(!PlanExcerpt.isWhole(String(repeating: "word ", count: 90)))
+        #expect(!PlanExcerpt.isWhole("Run\n```\nrm -rf x\n```"))
+        #expect(!PlanExcerpt.isWhole("| a |\n|---|"))
+        #expect(
+            PlanPiece.split("Run\n```sh\nrm -rf x\n```\nDone") == [
+                PlanPiece(text: "Run", isCode: false), PlanPiece(text: "rm -rf x", isCode: true),
+                PlanPiece(text: "Done", isCode: false),
+            ])
+    }
+
+    /// Sending a plan back is the person's answer, not a fault: no failed step, no "You stopped it."
+    @Test func aPlanSentBackIsOneCalmLine() throws {
+        let call =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Approve Plan","kind":"switch_mode","status":"failed"}"#
+        let options =
+            #"[{"option_id":"bypassPermissions","name":"Yes, and bypass permissions","kind":"allow_always"},{"option_id":"acceptEdits","name":"Yes, and auto-accept edits","kind":"allow_always"},{"option_id":"default","name":"Yes, and manually approve edits","kind":"allow_once"},{"option_id":"plan","name":"No, keep planning","kind":"reject_once"}]"#
+        let ask =
+            #"{"ask_id":"q1","tool_call":{"toolCallId":"t1","title":"Approve Plan","kind":"switch_mode","rawInput":{"plan":"1. Add tests"}},"options":\#(options)}"#
+        let rows = [
+            (0, "user", #"{"text":"Plan it"}"#), (1, "acp", call), (2, "ask", ask),
+            (9, "answer", #"{"ask_id":"q1","option_id":"plan"}"#), (10, "turn_end", #"{"stop_reason":"cancelled"}"#),
+            (20, "user", #"{"text":"Go on"}"#), (25, "turn_end", #"{"stop_reason":"cancelled"}"#),
+        ]
+        let items = try timeline(rows).items
+        let blocks = ThreadBlock.blocks(items)
+        guard blocks.count == 4, case .plan(_, "1. Add tests", false, _) = blocks[1], case .you = blocks[2],
+            // A turn the person did stop still says so.
+            case .note(_, let stopped) = blocks[3]
+        else {
+            Issue.record("Unexpected blocks: \(blocks)")
+            return
+        }
+        #expect(stopped.text == "You stopped it.")
+
+        // The card's answers are a plan's, not a command's.
+        let open = try #require(try timeline(Array(rows.prefix(3))).openAsk)
+        #expect(
+            open.options.map { PlanAnswer($0).title } == [
+                "Approve and bypass permissions", "Approve and accept edits", "Approve", "Send Back",
+            ])
+        #expect(open.options.map { PlanAnswer($0).mode } == ["Bypass permissions", "Accept edits", nil, nil])
+        #expect(
+            PlanAnswer(open.options[1]).help
+                == "Starts on the plan in Accept edits: Edits files without asking; asks before commands")
+        // Accepting edits stays a button; bypass goes under More, apart.
+        #expect(open.options.map { PlanAnswer($0).more } == [true, false, false, false])
+        #expect(open.options.map { PlanAnswer($0).risky } == [true, false, false, false])
+
+        // The side panel's Plan is never empty beside a plan: the one that waits, then the one approved.
+        let waiting = SessionPlan(try timeline(Array(rows.prefix(3))))
+        #expect(waiting.waiting == "1. Add tests" && waiting.approved == nil && !waiting.isEmpty)
+        let sentBack = SessionPlan(try timeline(rows))
+        #expect(sentBack.isEmpty, "a plan sent back is nobody's plan")
+        let approved = SessionPlan(
+            try timeline(Array(rows.prefix(3)) + [(9, "answer", #"{"ask_id":"q1","option_id":"acceptEdits"}"#)]))
+        #expect(approved.waiting == nil && approved.approved == "1. Add tests")
+        #expect(SessionPlan(nil).isEmpty)
     }
 
     @Test func aPatchSplitsIntoHunksThatApplyAlone() {

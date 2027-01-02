@@ -59,6 +59,7 @@ pub async fn said(session_id: &str, project_id: &str, seq: u64, text: &str) {
             via: MemoryVia::Session,
             source: Some((session_id.to_owned(), seq)),
             instead_of: None,
+            note: false,
         })
         .await;
         // Said before: it is kept already.

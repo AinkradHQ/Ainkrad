@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{DeviceId, ProjectId, ProjectRepoId};
+use crate::ids::DeviceId;
 
 mod backups;
 mod brain;
@@ -18,9 +18,11 @@ mod decisions;
 mod hosts;
 mod logins;
 mod lore;
+mod project;
 mod project_page;
 mod session;
 mod terminal;
+pub mod tools;
 mod updates;
 pub use backups::*;
 pub use brain::*;
@@ -28,6 +30,7 @@ pub use decisions::*;
 pub use hosts::*;
 pub use logins::*;
 pub use lore::*;
+pub use project::*;
 pub use project_page::*;
 pub use session::*;
 pub use terminal::*;
@@ -222,55 +225,6 @@ pub struct CoreInfo {
     pub api: u32,
 }
 
-/// A project: its repos and the sessions run on them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Project {
-    /// Its id.
-    pub id: ProjectId,
-    /// Shown everywhere.
-    pub name: String,
-    /// Deprecated: the first repo's URL, if any; use `repos`.
-    #[serde(default)]
-    pub repo_url: Option<String>,
-    /// Deprecated: the first repo's branch; use `repos`.
-    #[serde(default)]
-    pub default_branch: Option<String>,
-    /// When it was created.
-    pub created_at: Timestamp,
-    /// When it last changed.
-    pub updated_at: Timestamp,
-    /// Its repos, in order. Empty in events stored before projects held several.
-    #[serde(default)]
-    pub repos: Vec<ProjectRepo>,
-}
-
-/// One repo of a [`Project`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectRepo {
-    /// Its id.
-    pub id: ProjectRepoId,
-    /// Short and unique in the project, like `api`; a session's folder for it gets this name.
-    pub name: String,
-    /// The repo machines clone.
-    pub repo_url: String,
-    /// The branch sessions start from; the repo's default when absent.
-    pub default_branch: Option<String>,
-    /// Its place in the project, from 0; the first is the project's `repo_url`.
-    pub position: u32,
-}
-
-impl ProjectRepo {
-    /// The name a repo gets when none is given: the last part of its URL without `.git`, so
-    /// `https://github.com/example/lanterna-api.git` and `git@host:example/lanterna-api` are
-    /// both `lanterna-api`.
-    #[must_use]
-    pub fn name_from_url(url: &str) -> &str {
-        let url = url.trim_end_matches('/');
-        let last = url.rsplit(['/', ':']).next().unwrap_or(url);
-        last.strip_suffix(".git").unwrap_or(last)
-    }
-}
-
 /// A machine as apps see it (`GET /runners`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Runner {
@@ -294,6 +248,17 @@ pub struct Runner {
     /// Its memory in MB, from its last hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_mb: Option<u64>,
+    /// The tools it found on its `PATH`, of the ones it looks for (`git`, `gh`), from its last
+    /// hello; older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    /// The memory a new process could still get there, in MB, from its last heartbeat (every 20
+    /// seconds while online); older machines leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free_memory_mb: Option<u64>,
+    /// It is short of memory right now: AI Sessions there get slow, and new ones go elsewhere.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub low_memory: bool,
     /// Its API is older than Core's: it gets no new AI Sessions until it updates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outdated: bool,
@@ -333,6 +298,10 @@ pub struct AgentInfo {
     /// The models it offers (its `model` config option), the one a new session starts with first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<Choice>,
+    /// Whether it asks before it edits or runs a command, when the machine can tell: it offers
+    /// modes, or its own ask setting is on there. `false`: it is started to run without asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<bool>,
 }
 
 /// One of an agent's choices, like a mode or a model.

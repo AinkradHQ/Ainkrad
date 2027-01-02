@@ -50,7 +50,7 @@ async fn checked(times: usize) {
                 subject: None::<String>,
                 level: Level::Suggest,
                 decider: "rules",
-                rules: 1,
+                rules: app::decisions::kind(kind).unwrap().rules,
                 facts: json!({}),
                 candidates: Json(vec![]),
                 chosen: Some("a".to_owned()),
@@ -118,7 +118,12 @@ async fn a_new_session_records_its_machine_and_account_at_watch(app: Application
     let of = |id: &str| candidates.iter().find(|c| c["id"] == id).unwrap().clone();
     assert_eq!(
         of(&runner)["scores"],
-        json!([{ "name": "free_slots", "value": 1 }, { "name": "ran_project", "value": 0 }])
+        json!([
+            { "name": "has_tools", "value": 1 },
+            { "name": "has_memory", "value": 1 },
+            { "name": "free_slots", "value": 1 },
+            { "name": "ran_project", "value": 0 }
+        ])
     );
     assert_eq!(of(&offline)["rejected"], "It is offline");
     assert!(made.get("facts").is_none(), "facts stay in Core");
@@ -455,7 +460,7 @@ async fn pausing_autonomy_makes_an_acting_kind_ask_and_keeps_its_level(app: Appl
     assert_eq!(
         app.get("/api/autonomy").token(&token).await.json(),
         json!({ "paused": false, "daily": 500, "budget_usd": 1.0, "asked": 0, "spent_usd": 0.0,
-            "away": false, "away_after": 15, "away_edits": true, "away_stop": 3 })
+            "away": false, "away_after": 15, "away_edits": true, "away_stop": 3, "target": 95 })
     );
     let paused = app
         .patch("/api/autonomy")

@@ -341,6 +341,7 @@ struct VersionRow {
     at: Timestamp,
     device: String,
     device_id: Option<String>,
+    session_id: Option<String>,
     kind: String,
     title: String,
     words_added: i32,
@@ -355,6 +356,7 @@ impl VersionRow {
             at: self.at,
             device: self.device.clone(),
             device_id: self.device_id.clone().map(Into::into),
+            session_id: self.session_id.clone().map(Into::into),
             kind: match self.kind.as_str() {
                 "created" => api::VersionKind::Created,
                 "merged" => api::VersionKind::Merged,
@@ -369,11 +371,13 @@ impl VersionRow {
     }
 }
 
-/// Every version, newest first, without bodies. A device that is gone keeps its name.
+/// Every version, newest first, without bodies. A device that is gone keeps its name; a deleted session's id is
+/// left out.
 pub async fn versions(note: &Note) -> laravel::Result<Vec<api::NoteVersion>> {
     let rows = db::query!(
-        "SELECT v.n, v.at, v.device, d.id AS device_id, v.kind, v.title, v.words_added, v.words_removed, NULL AS body
+        "SELECT v.n, v.at, v.device, d.id AS device_id, s.id AS session_id, v.kind, v.title, v.words_added, v.words_removed, NULL AS body
          FROM note_versions v LEFT JOIN devices d ON d.id = v.device_id
+              LEFT JOIN sessions s ON s.id = v.session_id AND s.deleted_at IS NULL
          WHERE v.note_id = {note.id} ORDER BY v.n DESC"
     )
     .select_as::<VersionRow>()
@@ -385,8 +389,9 @@ pub async fn versions(note: &Note) -> laravel::Result<Vec<api::NoteVersion>> {
 pub async fn version(note: &Note, n: u64) -> laravel::Result<api::NoteVersionBody> {
     let n = i64::try_from(n).unwrap_or(i64::MAX);
     let row = db::query!(
-        "SELECT v.n, v.at, v.device, d.id AS device_id, v.kind, v.title, v.words_added, v.words_removed, v.body
+        "SELECT v.n, v.at, v.device, d.id AS device_id, s.id AS session_id, v.kind, v.title, v.words_added, v.words_removed, v.body
          FROM note_versions v LEFT JOIN devices d ON d.id = v.device_id
+              LEFT JOIN sessions s ON s.id = v.session_id AND s.deleted_at IS NULL
          WHERE v.note_id = {note.id} AND v.n = {n}"
     )
     .select_one_as::<VersionRow>()

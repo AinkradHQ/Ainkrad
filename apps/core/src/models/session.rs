@@ -47,6 +47,10 @@ pub struct SessionRepo {
     /// The branch checked out in it, across repos (a single repo's is [`Session::branch`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<String>,
+    /// The branch of origin it started on, to go on with; none when it started from `base`,
+    /// as most do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
 }
 
 /// An AI session: one agent on one machine, in its own worktree of each repo of its project,
@@ -93,11 +97,27 @@ pub struct Session {
     pub login_id: Option<String>,
     /// The person chose the account: it never switches.
     pub login_pinned: bool,
+    /// Since when it has been working without a pause.
+    pub working_since: Option<Timestamp>,
+    /// What it needs from the person, once it stopped without finishing ([`api::Needs`]).
+    pub needs: Option<serde_json::Value>,
+    /// What its job reaches GitHub with, in a sentence, once Core's GitHub App is set up.
+    pub github_access: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
 impl Session {
+    /// The models its agent offers on its machine; `None` when the machine is gone.
+    pub async fn offered_models(&self) -> laravel::Result<Option<Vec<api::Choice>>> {
+        let Some(machine) = super::Device::find(&self.runner_id).await? else {
+            return Ok(None);
+        };
+        let mut agents = machine.to_runner(true).agents.into_iter();
+        let agent = agents.find(|agent| agent.id == self.agent);
+        Ok(Some(agent.map(|agent| agent.models).unwrap_or_default()))
+    }
+
     /// It has a worktree per repo, so a change must name its repo.
     pub fn across_repos(&self) -> bool {
         self.repos.0.len() > 1
@@ -151,6 +171,9 @@ impl Session {
             archived: self.archived_at.is_some(),
             answers_stopped: (self.answers_stopped.clone())
                 .and_then(|why| serde_json::from_value(why.into()).ok()),
+            working_since: self.working_since.filter(|_| self.state == State::Working),
+            needs: (self.needs.clone()).and_then(|needs| serde_json::from_value(needs).ok()),
+            github_access: self.github_access.clone(),
             created_at: self.created_at,
             updated_at: self.updated_at,
         }

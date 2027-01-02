@@ -68,9 +68,11 @@ pub struct Terminal {
     pub id: String,
     pub runner_id: String,
     pub folder: Json<api::TerminalFolder>,
-    /// The folder's label, or the name a person gave it. Never a title its shell set.
+    /// The folder's label (an AI Session folder's follows the session's title), or the name a
+    /// person gave it. Never a title its shell set.
     pub title: String,
-    /// A person named it: its shell's title is no longer shown over the name.
+    /// A person named it, or it opened in an AI Session's folder: its shell's title is never
+    /// shown over the name.
     pub renamed: bool,
     /// Its folder on the machine, once open.
     pub path: Option<String>,

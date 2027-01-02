@@ -8,13 +8,20 @@ struct WaitingIsland: View {
 
     var body: some View {
         let waiting = model.waiting
-        CoreIsland("Waiting for you", count: waiting.isEmpty ? nil : waiting.count, fill: false) {
-            if !waiting.isEmpty { KeyHints() }
+        CoreIsland("Waiting for you", count: model.waitingCount == 0 ? nil : model.waitingCount, fill: false) {
+            if !waiting.isEmpty {
+                KeyHints(opens: model.current.flatMap(DecisionWords.sessionToAnswerIn) != nil)
+            }
         } content: {
             if waiting.isEmpty {
+                // A session's own request is answered in its session: "nothing waits" here read as nothing at all.
+                let sessions = model.needing.sessions
                 CoreStateCard(
-                    symbol: "checkmark", title: "Nothing waits for you",
-                    line: "Suggestions and blind checks show here when Ainkrad needs your answer.", framed: false)
+                    symbol: "checkmark", title: sessions == 0 ? "Nothing waits for you" : "No decision waits",
+                    line: sessions == 0
+                        ? "Suggestions and blind checks show here when Ainkrad needs your answer."
+                        : "\(AwayWords.waits((sessions, 0)) ?? ""): the bell lists what they ask.",
+                    framed: false)
             } else {
                 VStack(spacing: Space.s2) {
                     ForEach(waiting) { decision in
@@ -32,11 +39,14 @@ struct WaitingIsland: View {
 
 /// The keys that answer a waiting decision.
 private struct KeyHints: View {
+    /// The one in view is answered in its session: Return opens it, and no key answers.
+    let opens: Bool
+
     var body: some View {
         HStack(spacing: Space.s2) {
             hint("↑ ↓", "move")
-            hint("⏎", "accept")
-            hint("1 2", "choose")
+            hint("⏎", opens ? "open" : "accept")
+            if !opens { hint("1 2", "choose") }
         }
         .accessibilityHidden(true)
     }
@@ -103,6 +113,7 @@ private struct AskChip: View {
 private struct WaitingCard: View {
     let decision: CoreDecision
     @Environment(DecisionsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
@@ -131,10 +142,17 @@ private struct WaitingCard: View {
             Text(detail).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        let options = DecisionWords.options(of: decision)
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: Space.s2) { buttons(options, shown: shown) }
-            VStack(spacing: Space.s2) { buttons(options, shown: shown) }
+        if let session = DecisionWords.sessionToAnswerIn(decision) {
+            Button("Open AI Session") { shell.perform(.openSession(id: session)) }
+                .buttonStyle(CoreButtonStyle(.prominent))
+                .environment(\.coreKeycap, "⏎")
+                .help("Read the whole request there, and answer it")
+        } else {
+            let options = DecisionWords.options(of: decision)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Space.s2) { buttons(options, shown: shown) }
+                VStack(spacing: Space.s2) { buttons(options, shown: shown) }
+            }
         }
         let out = decision.candidates.filter { $0.rejected != nil }
         if !out.isEmpty {
@@ -154,18 +172,16 @@ private struct WaitingCard: View {
         ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
             let pick = shown && option.id == decision.pick
             OptionButton(
-                title: option.label, note: DecisionWords.note(option, kind: decision.kind), pick: pick,
+                title: option.label, note: model.note(option, of: decision), pick: pick,
                 keys: pick ? "⏎" : "\(index + 1)"
-            ) { model.answer(decision, with: option.id) }
+            ) { model.choose(index + 1) }
         }
     }
 
     @ViewBuilder private var reveal: some View {
         let same = decision.right == true
-        let pick = DecisionWords.label(decision.pick, in: decision) ?? "another option"
         CoreNotice(
-            symbol: same ? "checkmark" : "exclamationmark.triangle",
-            title: same ? "Ainkrad picked the same." : "Ainkrad picked \(pick).",
+            symbol: same ? "checkmark" : "exclamationmark.triangle", title: DecisionWords.reveal(decision),
             text: "Counted as a checked decision for \(DecisionWords.name(of: decision.kind, in: model.kinds)).",
             tone: same ? .positive : .caution
         ) {
@@ -176,12 +192,13 @@ private struct WaitingCard: View {
     }
 }
 
-/// One option of a waiting decision: its name, its own line, and the key that picks it.
-private struct OptionButton: View {
+/// One option of a waiting decision: its name, its own line, and the key that picks it (none where keys are typed
+/// into a message).
+struct OptionButton: View {
     let title: String
     let note: String
     let pick: Bool
-    let keys: String
+    var keys: String?
     let action: () -> Void
 
     var body: some View {
@@ -198,7 +215,7 @@ private struct OptionButton: View {
                 .lineLimit(1)
                 Spacer(minLength: Space.s2)
                 if pick { CoreChip("Ainkrad’s pick", compact: true) }
-                CoreKeycap(keys)
+                if let keys { CoreKeycap(keys) }
             }
             .padding(.horizontal, Space.s3).padding(.vertical, Space.s2)
             .frame(maxWidth: .infinity, minHeight: MacSize.controlLg + Space.s3)

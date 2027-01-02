@@ -192,6 +192,18 @@ struct ComponentOptionsTests {
         #expect(free.sizeThatFits(in: CGSize(width: 400, height: 1000)).width <= 400)
     }
 
+    /// A step's command opened in a wide conversation kept that width when a side panel made the column narrower,
+    /// and pushed the conversation off its edge (2027-01-02 walk).
+    @Test func aWrappingDiffGetsNarrowerWithItsColumn() async throws {
+        let host = NSHostingView(rootView: CoreDiffView([DiffLine(.kept, "ls")], wraps: true))
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 80)
+        host.layoutSubtreeIfNeeded()
+        // The width it reads of itself lands a turn later.
+        try await Task.sleep(for: .milliseconds(50))
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width < 600)
+    }
+
     /// What was typed keeps the primary ink inside a sheet's secondary tint; only the placeholder is quiet.
     @Test func aTypedValueKeepsThePrimaryInkWhateverSurroundsIt() throws {
         let size = CGSize(width: 300, height: 48)
@@ -202,14 +214,6 @@ struct ComponentOptionsTests {
         #expect(alone == tinted)
         let empty = try png(CoreTextField("", placeholder: "Work account", text: .constant("")), size: size)
         #expect(empty != alone)
-    }
-
-    /// A trailing fade draws nothing until the row is cut; cut, its trailing edge fades.
-    @Test func aTrailingFadeMasksOnlyWhenCut() throws {
-        let size = CGSize(width: 200, height: 40)
-        let plain = try png(Color.gray, size: size)
-        #expect(plain == (try png(Color.gray.coreTrailingFade(false), size: size)))
-        #expect(plain != (try png(Color.gray.coreTrailingFade(true), size: size)))
     }
 
     /// A tile fills the height it is offered only when asked; every other stays its own height.

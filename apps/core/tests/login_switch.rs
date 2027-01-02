@@ -111,6 +111,16 @@ async fn a_limit_moves_the_session_to_the_next_account(app: Application) {
         .token(&token)
         .await
         .assert_json(json!({ "login_id": second }));
+    // It stopped without doing the work: it waits blocked, never "ready to review".
+    let session = app
+        .get(format!("/api/sessions/{id}"))
+        .token(&token)
+        .await
+        .json();
+    assert_eq!(
+        (&session["state"], &session["needs"]["kind"]),
+        (&json!("waiting"), &json!("blocked"))
+    );
     let events = app.get("/api/events").token(&token).await.json();
     let switched: Vec<_> = (events.as_array().unwrap().iter())
         .filter(|e| e["kind"] == "login.switched")

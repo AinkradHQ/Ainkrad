@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Testing
+import os
 
 @testable import AinkradMac
 
@@ -144,6 +145,20 @@ struct WallpapersTests {
         #expect(wallpapers.photos.map(\.author) == ["Wide"] && !wallpapers.photosFailed)
         await wallpapers.loadMorePhotos()
         #expect(wallpapers.photos.count == 2)
+    }
+
+    @Test func aPreviewThatFailsOnceIsAskedForAgain() async {
+        let asked = OSAllocatedUnfairLock(initialState: 0)
+        let wallpapers = wallpapers { _ in
+            let first = asked.withLock { count in
+                count += 1
+                return count == 1
+            }
+            if first { throw URLError(.timedOut) }
+            return Self.png
+        }
+        #expect(await wallpapers.thumbnail("1", wait: .zero) != nil)
+        #expect(await self.wallpapers().thumbnail("1", wait: .zero) == nil)
     }
 
     @Test func aFailedPhotoListCanBeTriedAgain() async {

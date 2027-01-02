@@ -2,27 +2,24 @@ import AinkradKit
 import AinkradUI
 import SwiftUI
 
-/// Machines: how many AI Sessions each machine runs at once, its alerts, this Mac (with the first release), and
-/// Machines' first view (the mockup's `machinesHTML`).
+/// Machines: how many AI Sessions each machine runs at once, this Mac (when it runs a machine), and Machines' first
+/// view (the mockup's `machinesHTML`). Its alerts are with every other notification, in General.
 struct MachinesSettings: View {
     @Environment(SettingsModel.self) private var model
+    @Environment(ShellModel.self) private var shell
     @AppStorage(Prefs.machinesView) private var layout: MachinesView
 
     var body: some View {
         VStack(spacing: Space.s4) {
             slots
-            alerts
             GlassSection(
                 "This Mac works too", sub: "Run AI Sessions on this Mac as well", symbol: "laptopcomputer",
-                hue: .accent, index: 2
+                hue: .accent, index: 1
             ) {
-                SwitchLine(
-                    title: "Use this Mac as a machine", sub: "Not available yet.", isOn: .constant(false)
-                )
-                .disabled(true)
+                thisMac
             }
             GlassSection(
-                "Open Machines as", sub: "The first view of Machines", symbol: "macwindow", hue: .accent, index: 3
+                "Open Machines as", sub: "The first view of Machines", symbol: "macwindow", hue: .accent, index: 2
             ) {
                 CorePreviewSplit {
                     CoreSettingLine("View") {
@@ -34,6 +31,29 @@ struct MachinesSettings: View {
                 } preview: {
                     MapListPreview(layout: layout)
                 }
+            }
+        }
+    }
+
+    /// This Mac's own machine, when it runs one: the row read "Not available yet" beside a switch that was off, three
+    /// rows under this Mac running a session (2027-01-01 walk).
+    @ViewBuilder private var thisMac: some View {
+        let here = TerminalLocal.machineID
+        if let mine = model.stores.runners.records.first(where: { $0.id == here }) {
+            CoreSettingLine(
+                "This Mac is a machine", sub: "It runs AI Sessions as “\(mine.name)”. Its slots are above."
+            ) {
+                CoreStatusLine(
+                    mine.online ? "Online" : "Offline", color: mine.online ? GlassInk.green : GlassInk.tertiary)
+            }
+        } else {
+            CoreSettingLine(
+                "This Mac isn’t a machine yet",
+                sub: "Add Machine in Machines gives you one line: run it in a terminal on this Mac."
+            ) {
+                Button("Open Machines") { shell.go(.machines) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+                    .help("Open Machines, where Add Machine is")
             }
         }
     }
@@ -56,12 +76,6 @@ struct MachinesSettings: View {
             }
         }
     }
-
-    private var alerts: some View {
-        GlassSection("Alerts", sub: "When Ainkrad tells you about a machine", symbol: "bell", hue: .accent, index: 1) {
-            AlertSwitches(kinds: [.machineOffline, .agentLoggedOut])
-        }
-    }
 }
 
 /// One machine: its state, its slots as lights (busy ones green) and a stepper that sets how many it runs.
@@ -81,11 +95,13 @@ private struct SlotsRow: View {
 
     var body: some View {
         let total = asked ?? runner.slots ?? 1
-        VStack(alignment: .leading, spacing: 0) {
+        let note = problem ?? MachineFacts.shortOfMemory(runner) ?? tooMany(total)
+        return VStack(alignment: .leading, spacing: 0) {
             CoreSettingLine(runner.name, symbol: runner.platform.hasPrefix("macos") ? "laptopcomputer" : "server.rack")
             {
                 CoreStatusLine(
-                    runner.online ? (busy > 0 ? "Online · \(busy) working" : "Online") : "Offline",
+                    [runner.online ? (busy > 0 ? "Online · \(busy) working" : "Online") : "Offline", carries]
+                        .compactMap { $0 }.joined(separator: " · "),
                     color: runner.online ? GlassInk.green : GlassInk.tertiary)
             } trailing: {
                 HStack(spacing: Space.s2) {
@@ -95,16 +111,29 @@ private struct SlotsRow: View {
                         noun: "AI Sessions at once on \(runner.name)")
                 }
             }
-            if let problem {
-                Text(verbatim: problem).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
+            if let note {
+                Text(verbatim: note).coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.amberInk)
                     .padding(.leading, Space.s8 + Space.s3)
                     .padding(.bottom, Space.s2)
                     .transition(.opacity)
             }
         }
-        .animation(Motion.out(Motion.hover), value: problem)
+        .animation(Motion.out(Motion.hover), value: note)
         // The machine took the new count: what it says is the truth again.
         .onChange(of: runner.slots) { asked = nil }
+    }
+
+    /// "16 GB, about 4 at once": a slot count was a bare number, with nothing about what the machine can carry.
+    private var carries: String? {
+        guard let memory = MachineFacts.memory(runner), let count = MachineFacts.comfortable(runner) else { return nil }
+        return "\(memory), about \(count) at once"
+    }
+
+    /// More slots than the machine's memory carries: said under the row, in amber.
+    private func tooMany(_ total: Int) -> String? {
+        guard let memory = MachineFacts.memory(runner), let count = MachineFacts.comfortable(runner), total > count
+        else { return nil }
+        return "\(memory) of memory carries about \(count) at once. More may slow \(runner.name) down."
     }
 
     /// Steps quickly in a row send only the last count, a moment after the last step.

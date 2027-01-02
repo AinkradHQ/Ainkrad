@@ -29,6 +29,7 @@ pub struct Checked {
     url: String,
     name: String,
     default_branch: Option<String>,
+    base_branch: Option<String>,
 }
 
 impl From<NewRepo> for Checked {
@@ -40,6 +41,7 @@ impl From<NewRepo> for Checked {
                 .unwrap_or_else(|| api::ProjectRepo::name_from_url(&repo.url).to_owned()),
             url: repo.url,
             default_branch: repo.default_branch,
+            base_branch: repo.base_branch,
         }
     }
 }
@@ -50,6 +52,7 @@ impl From<NewRepo> for Checked {
 pub async fn check(
     repos: Vec<NewRepo>,
     taken: &[ProjectRepo],
+    project_base: Option<&str>,
     field: impl Fn(usize, &str) -> String,
 ) -> laravel::Result<Vec<Checked>> {
     let mut checked: Vec<Checked> = repos.into_iter().map(Checked::from).collect();
@@ -57,6 +60,9 @@ pub async fn check(
     for repo in &mut checked {
         if let Some(branch) = github::branch_for(&repo.url, repo.default_branch.as_deref()).await? {
             repo.default_branch = Some(branch);
+        }
+        if let Some(base) = repo.base_branch.as_deref().or(project_base) {
+            has_base(&repo.url, base).await?;
         }
     }
     Ok(checked)
@@ -135,6 +141,7 @@ pub async fn store(project: &mut Project, start: usize, new: Vec<Checked>) -> la
             repo_url: repo.url,
             name: repo.name,
             default_branch: repo.default_branch,
+            base_branch: repo.base_branch,
             position: position(index),
         })
         .await?;
@@ -148,7 +155,8 @@ pub async fn add(project: &mut Project, input: NewRepo) -> laravel::Result<api::
     project.load(Project::repos_in_order()).await?;
     // Refused before GitHub is asked; checked again under the lock, as another add may have
     // landed while GitHub answered.
-    let checked = check(vec![input], &project.repos, field).await?;
+    let base = project.base_branch.as_deref();
+    let checked = check(vec![input], &project.repos, base, field).await?;
     db::transaction(async |_| {
         lock(project).await?;
         project.load(Project::repos_in_order()).await?;
@@ -156,7 +164,34 @@ pub async fn add(project: &mut Project, input: NewRepo) -> laravel::Result<api::
         let added = project.repos.len();
         store(project, added, checked).await?;
         event_log::append("project.updated", &project.id, project.to_api()).await?;
-        Ok(project.repos[added].to_api())
+        Ok(project.repos[added].to_api(project.base_branch.as_deref()))
+    })
+    .await
+}
+
+/// 422, naming the repo, unless the repo at `url` has the base branch it is to work from (as
+/// far as GitHub says: see [`github::branch_for`]).
+pub async fn has_base(url: &str, base: &str) -> laravel::Result<()> {
+    github::branch_for(url, Some(base)).await.map(drop)
+}
+
+/// Sets a repo's own base branch; `None` follows the project's again. Either way the repo is
+/// checked for the branch it then works from.
+pub async fn set_base(
+    project: &mut Project,
+    mut repo: ProjectRepo,
+    base_branch: Option<String>,
+) -> laravel::Result<api::Project> {
+    if let Some(branch) = base_branch.as_deref().or(project.base_branch.as_deref()) {
+        has_base(&repo.repo_url, branch).await?;
+    }
+    db::transaction(async |_| {
+        lock(project).await?;
+        update!(repo { base_branch }).await?;
+        project.load(Project::repos_in_order()).await?;
+        let shown = project.to_api();
+        event_log::append("project.updated", &project.id, &shown).await?;
+        Ok(shown)
     })
     .await
 }
@@ -224,6 +259,7 @@ pub async fn edit_first(
         url,
         name: None,
         default_branch,
+        base_branch: None,
     });
     // A new URL renames the repo after itself: a name the others mustn't have.
     let renamed = first.as_ref().is_none_or(|first| first.repo_url != new.url);
@@ -233,6 +269,8 @@ pub async fn edit_first(
     let Some(mut first) = first else {
         return store(project, 0, vec![new]).await;
     };
+    // A base set for the repo at the old address says nothing of the one at the new.
+    let base_branch = first.base_branch.clone().filter(|_| !renamed);
     let name = if renamed {
         new.name
     } else {
@@ -242,6 +280,7 @@ pub async fn edit_first(
         name,
         repo_url: new.url,
         default_branch: new.default_branch,
+        base_branch,
     })
     .await
 }

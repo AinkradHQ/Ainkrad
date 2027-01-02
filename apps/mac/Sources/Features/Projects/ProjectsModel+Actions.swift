@@ -34,7 +34,7 @@ extension ProjectsModel {
 
     func run(_ undo: PageUndo, in project: String) async {
         switch undo {
-        case .takeBack(let session): await takeBack(session)
+        case .takeBack(let session, let failed): await takeBack(session, restoring: failed)
         case .restore(let branches): await restore(branches, in: project)
         }
     }
@@ -51,7 +51,10 @@ extension ProjectsModel {
     }
 
     /// Pulse's Try Again on a failed AI Session: a new one with the same agent, machine and last message (as AI
-    /// Sessions' Try Again does). Undo stops and archives the new one.
+    /// Sessions' Try Again does), and the failed one is put away: its card stayed with its Try Again button while the
+    /// retry ran, and the week counted both (2027-01-01 walk). Undo stops and archives the new one and brings it back.
+    /// Once the new one started it is said done, also when the failed one couldn't be put away: a second Try Again
+    /// would start it twice.
     func tryAgain(_ id: String, item: String) async {
         guard let session = stores.sessions[id], let core, !starting else { return }
         // Busy from here on: loading the thread waits, and a second click must not start a second one.
@@ -70,7 +73,15 @@ extension ProjectsModel {
             let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
             stores.sessions.upsert(again)
             highlight(again.id)
-            pulseDone(item, "Trying “\(session.title)” again", undo: .takeBack(session: again.id), open: again.id)
+            var words = "Trying “\(session.title)” again"
+            var putAway: String?
+            do {
+                try await archive(id, true, on: core)
+                putAway = id
+            } catch {
+                words += ". The old AI Session wasn’t put away: \(error.line)"
+            }
+            pulseDone(item, words, undo: .takeBack(session: again.id, restoring: putAway), open: again.id)
         } catch {
             showToast(ToastItem(error.line, kind: .error))
         }
@@ -79,9 +90,8 @@ extension ProjectsModel {
     // MARK: Branches
 
     /// Deletes branches on GitHub, repo by repo, and hides them at once. Core names a repo by its id in the path; the
-    /// facts by its short name. From Pulse the deletion becomes a done row; elsewhere a toast. Either offers Undo when
-    /// GitHub said each branch's last commit.
-    func deleteBranches(_ branches: [BranchName], in project: Project, fromPulse: Bool = false) async {
+    /// facts by its short name. The toast offers Undo when GitHub said each branch's last commit.
+    func deleteBranches(_ branches: [BranchName], in project: Project) async {
         guard let core, !branches.isEmpty else { return }
         page.gone.formUnion(branches.map(\.id))
         var deleted: [BranchName] = []
@@ -111,13 +121,10 @@ extension ProjectsModel {
         if !deleted.isEmpty {
             // Undo only when every deleted branch can come back: half an undo would surprise.
             let undo = restore.count == deleted.count ? PageUndo.restore(restore) : nil
-            let text = Self.deletedWords(deleted, stale: fromPulse)
-            if fromPulse {
-                pulseDone("stale", text, undo: undo)
-            } else if problem == nil {
+            if problem == nil {
                 showToast(
                     ToastItem(
-                        text,
+                        Self.deletedWords(deleted),
                         action: undo.map { u in .undo { [weak self] in Task { await self?.run(u, in: project.id) } } }
                     ))
             }
@@ -125,10 +132,10 @@ extension ProjectsModel {
         await refreshFacts(project.id)
     }
 
-    /// "Deleted feat/old in api", "Deleted 3 stale branches".
-    static func deletedWords(_ deleted: [BranchName], stale: Bool) -> String {
+    /// "Deleted feat/old in api", "Deleted 3 branches".
+    static func deletedWords(_ deleted: [BranchName]) -> String {
         if deleted.count == 1, let one = deleted.first { return "Deleted \(one.name) in \(one.repo)" }
-        return "Deleted \(deleted.count) \(stale ? "stale branches" : "branches")"
+        return "Deleted \(deleted.count) branches"
     }
 
     /// Makes deleted branches again at their last commits, then reads the facts again.
@@ -170,9 +177,25 @@ extension ProjectsModel {
         await refreshFacts(project, refresh: false)
     }
 
+    /// Makes the first commit of a repo nobody pushed to (a README on its default branch), so AI Sessions and terminals
+    /// can start there. Says whether it was made.
+    @discardableResult
+    func createFirstCommit(in repo: Components.Schemas.ProjectRepo, of project: String) async -> Bool {
+        let made = await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.createProjectRepoFirstCommit(path: .init(id: project, repo: repo.id)).noContent
+            }
+        }
+        guard made else { return false }
+        showToast(ToastItem("\(repo.name) has its first commit: a README on its default branch."))
+        await refreshFacts(project)
+        return true
+    }
+
     func addBack(_ repo: Components.Schemas.ProjectRepo, to project: String) async {
         let body = Components.Schemas.NewProjectRepo(
-            url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch)
+            url: repo.repoUrl, name: repo.name, defaultBranch: repo.defaultBranch,
+            baseBranch: repo.baseBranch)
         let added = await send { core throws(CoreError) in
             _ = try await core.call { try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created }
         }

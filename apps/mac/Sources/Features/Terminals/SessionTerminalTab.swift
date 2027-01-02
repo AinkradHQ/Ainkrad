@@ -7,16 +7,20 @@ import SwiftUI
 struct SessionTerminalTab: View {
     let session: Session
     @Environment(TerminalsModel.self) private var model
+    @TerminalStyleSetting private var style
+
+    /// The header and footnote around the screen: what's left is the room a new shell is sized for.
+    private static let around = MacSize.controlSm + MacSize.controlLg + Space.s2 * 2
 
     var body: some View {
         let machine = model.machine(session.runnerId)
         let found = model.sessionTerminal(session)
         VStack(alignment: .leading, spacing: Space.s2) {
-            if let item = found, model.poppedOut.contains(item.id), item.state.isRunning {
-                // Popped out: it runs in Terminals now, and the panel doesn't take it back.
+            if let item = found, model.poppedOut.contains(item.id) || model.shows(item.id), item.state.isRunning {
+                // Popped out, or open in Terminals: it shows there, and the panel doesn't take it back.
                 CoreStateCard(
                     symbol: "arrow.up.forward.square", title: "In Terminals now",
-                    line: "This AI Session’s terminal moved to Terminals. It keeps running in the AI Session’s folder.",
+                    line: "It keeps running in this AI Session’s folder. Closing the side panel leaves it running.",
                     primary: CoreAction("Show in Terminals") { model.popOut(item.id, focus: false) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -39,6 +43,8 @@ struct SessionTerminalTab: View {
                             Label("Pop Out", systemImage: "arrow.up.forward.square")
                         }
                         .buttonStyle(CoreButtonStyle(size: .small))
+                        // In a narrow panel the chip beside it gives way: the button's two words wrapped.
+                        .fixedSize()
                         .help("Move this terminal to the Terminals app")
                         CoreIconButton(
                             symbol: "arrow.up.left.and.arrow.down.right",
@@ -51,7 +57,9 @@ struct SessionTerminalTab: View {
                 .padding(.horizontal, Space.s1)
                 TerminalWell(item: item, place: .panel)
                 Text(
-                    "Opens in this AI Session’s folder on \(machine?.name ?? "its machine"). Pop Out keeps it running in Terminals."
+                    model.shells.started.contains(item.id)
+                        ? "Ends when you close the side panel, unless it is still working. Pop Out keeps it running in Terminals."
+                        : "Opens in this AI Session’s folder on \(machine?.name ?? "its machine"). Pop Out keeps it running in Terminals."
                 )
                 .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
                 .padding(.horizontal, Space.s1)
@@ -70,6 +78,14 @@ struct SessionTerminalTab: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .onGeometryChange(for: CGSize.self) {
+            $0.size
+        } action: {
+            model.style = style
+            model.panelWell = CGSize(width: $0.width, height: max(0, $0.height - Self.around))
+        }
+        // A font change in Settings leaves the size as it is.
+        .onChange(of: style) { _, style in model.style = style }
         // None yet: one is made, once (again when what it waits on changes: the list loads, the machine comes back).
         .task(id: [session.id, "\(model.loaded)", "\(machine?.online == true)", "\(found == nil)"]) {
             await model.openForPanel(session)

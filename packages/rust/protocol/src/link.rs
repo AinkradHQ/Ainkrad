@@ -11,12 +11,16 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api::{AgentInfo, RepoBranches, SessionState, SessionUpdateRow};
+use crate::api::{AgentInfo, SessionState, SessionUpdateRow};
 use crate::ids::{DeviceId, SessionId, TerminalId};
 
+mod instructions;
+mod replies;
 mod start;
 pub mod term;
 
+pub use instructions::instructions;
+pub use replies::*;
 pub use start::*;
 
 /// How long Core waits for a machine's reply to a request; the machine answers within it.
@@ -46,6 +50,15 @@ pub enum Up {
         /// Its memory in MB; older machines leave it out. A small machine makes AI Sessions slow.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memory_mb: Option<u64>,
+        /// The command-line tools an AI Session finds on its `PATH` there, of the ones the machine
+        /// looks for (`git`, `gh`); older machines leave it out. One that lacks `gh` opens no pull
+        /// request and reads no CI.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools: Option<Vec<String>>,
+        /// It takes a new GitHub token while a session runs ([`Up::SessionGitHub`]); older
+        /// machines leave it out, and get the person's own token rather than one that ends.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        renews_github: Option<bool>,
         /// The terminals it runs; Core ends the ones it doesn't list (machine restarted).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         terminals: Vec<term::Mark>,
@@ -94,6 +107,13 @@ pub enum Up {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<ReplyError>,
     },
+    /// The GitHub token the machine holds for a running session is about to end: Core answers with
+    /// [`Down::SessionGitHub`].
+    #[serde(rename = "session.github")]
+    SessionGitHub {
+        /// The session.
+        session_id: SessionId,
+    },
     /// Terminal bytes; a binary frame, never JSON.
     #[serde(skip)]
     TermOutput(term::Output),
@@ -116,106 +136,21 @@ pub enum Up {
     /// machine restarts and says so with its next hello's version.
     #[serde(rename = "runner.update")]
     RunnerUpdate(crate::api::MachineUpdate),
-    /// The answer to [`Down::Ping`].
+    /// The answer to [`Down::Ping`], with the machine's memory right now; older machines send
+    /// it bare.
     #[serde(rename = "pong")]
-    Pong,
+    Pong {
+        /// The memory a new process could still get, in MB.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        free_memory_mb: Option<u64>,
+        /// The machine is short of memory: macOS says so itself (memory pressure), Linux has
+        /// under a tenth of its memory left.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        low_memory: Option<bool>,
+    },
     /// A frame type this build does not know. Skip it.
     #[serde(other)]
     Unknown,
-}
-
-/// Why a request failed, in [`Up::Reply`]: Core turns each into its own sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReplyError {
-    /// The session has no repo (or no worktree) on this machine.
-    NoRepo,
-    /// A push from a worktree with no branch, and none was named.
-    NoBranchName,
-    /// A branch with that name is there already.
-    BranchExists,
-    /// A name git doesn't accept as a branch.
-    BadBranchName,
-    /// The session has no branch with that name.
-    NoSuchBranch,
-    /// The branch the session started from, which a push or rename never touches.
-    BaseBranch,
-    /// The branch checked out isn't the one Core expected.
-    BranchMoved,
-    /// A patch to take back no longer matches the files.
-    PatchMismatch,
-    /// A session across repos was asked to change one without naming which.
-    RepoRequired,
-    /// The session has no repo with that name.
-    NoSuchRepo,
-    /// Anything else, or a code this build does not know.
-    #[serde(other)]
-    Other,
-}
-
-/// The session's branches, as a machine reports them in a reply.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BranchesReply {
-    /// The branch checked out; `None` while the worktree is detached.
-    #[serde(default)]
-    pub current: Option<String>,
-    /// Every branch it made that still exists, oldest first.
-    #[serde(default)]
-    pub names: Vec<String>,
-    /// Per repo, for a session across repos (then `current` and `names` stay empty).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub repos: Vec<RepoBranches>,
-}
-
-/// The reply to [`Down::SessionPush`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PushReply {
-    /// The branch pushed.
-    pub branch: String,
-    /// Its last commit's subject.
-    pub subject: String,
-    /// The subjects of the commits this push sent that no remote branch had, newest first (at most
-    /// 20): the pull request's summary. Older machines leave it out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub commits: Vec<String>,
-    /// The repo's pull request template, when it has one (at most 8 KB).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub template: Option<String>,
-    /// The session's branches after the push; left out when they couldn't be read, and Core
-    /// keeps the list it has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branches: Option<BranchesReply>,
-}
-
-/// The reply to [`Down::HostKeys`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostKeysReply {
-    /// The machine's `known_hosts` has the host (or, with `trust`, now has it).
-    pub known: bool,
-    /// The keys a scan found, when not `known`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keys: Vec<HostKey>,
-}
-
-/// One SSH key of a host, as the fingerprint card shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostKey {
-    /// The key type, like `ED25519`.
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// Its SHA256 fingerprint (`SHA256:…`).
-    pub fingerprint: String,
-}
-
-/// Where a machine's copy of a session stands, sent in [`Up::Hello`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionMark {
-    /// The session.
-    pub id: SessionId,
-    /// The last `seq` the machine holds.
-    pub last_seq: u64,
-    /// Its state on the machine.
-    pub state: SessionState,
 }
 
 /// Core → machine.
@@ -256,6 +191,9 @@ pub enum Down {
         ask_id: String,
         /// The option chosen.
         option_id: String,
+        /// The kind of the person's own rule that answered it, for the answer's row.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
     },
     /// From its next turn, run on another account: the agent restarts and loads its session.
     /// Either way the machine records `note` as a [`crate::api::Update::Note`] row.
@@ -277,6 +215,14 @@ pub enum Down {
         session_id: SessionId,
         /// What the agent is told: a sentence, or the notes that bear on the next prompt.
         text: String,
+    },
+    /// A running session's GitHub token again, in the answer to [`Up::SessionGitHub`].
+    #[serde(rename = "session.github")]
+    SessionGitHub {
+        /// The session.
+        session_id: SessionId,
+        /// What replaces the token it holds.
+        github: GitHub,
     },
     /// Stop the current turn.
     #[serde(rename = "session.cancel")]
@@ -485,6 +431,20 @@ pub enum Down {
     TermClose {
         /// The terminal.
         term_id: TerminalId,
+    },
+    /// End a terminal only if nothing but its idle shell is in its session, answered by
+    /// [`Up::Reply`] with `{ended: bool}`. Its own frame, not a flag on `term.close`: an older
+    /// machine skips a frame it doesn't know, where it would drop the flag and kill the shell.
+    #[serde(rename = "term.close_idle")]
+    TermCloseIdle {
+        /// Echoed in the reply.
+        req: u64,
+        /// The terminal.
+        term_id: TerminalId,
+        /// Shortly before Core stops waiting ([`term::unix_ms`]): past it, or when left out, the machine
+        /// keeps the terminal, as Core has already said it did.
+        #[serde(default)]
+        expires_at: u64,
     },
     /// A viewer attached: answer with a [`term::Replay`] for it.
     #[serde(rename = "term.attach")]

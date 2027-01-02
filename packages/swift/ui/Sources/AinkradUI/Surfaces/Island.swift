@@ -44,11 +44,22 @@ public struct CoreIsland<Accessory: View, Content: View>: View {
             }
             .frame(minHeight: MacSize.controlMd)
             if fill {
+                // The list fades at the island's bottom edge, so one taller than the island reads as "more below"
+                // (scroll bars show only while scrolling). The padding keeps a list that fits, and the last row of a
+                // scrolled one, clear of the fade.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, Space.s4)
                 }
                 .scrollIndicators(.automatic)
                 .frame(maxHeight: .infinity)
+                .mask {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Space.s4)
+                    }
+                }
             } else {
                 VStack(alignment: .leading, spacing: 0) { content }.frame(maxWidth: .infinity, alignment: .leading)
             }

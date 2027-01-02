@@ -11,15 +11,26 @@ extension SessionsModel {
         let sessions = query.isEmpty ? stores.sessions.records.filter { $0.archived != true } : stores.sessions.records
         return SessionList(
             sessions: sessions, projects: stores.projects.records, query: query,
-            project: projectFilter, now: now)
+            project: projectFilter,
+            // A start held for the person's decision needs them too: under "Working" it only looked slow.
+            needing: Set(sessions.filter { guardNote($0, now: now) != nil || stores.held($0.id) }.map(\.id)),
+            now: now)
     }
 
     /// The messages still waiting: those the thread doesn't show yet.
     func waiting(_ id: String) -> [PendingMessage] {
-        guard let queued = pending[id], !queued.isEmpty else { return [] }
         // The whole thread: a busy turn pushes your message far back (OpenCode's reached 60 rows).
         var sent = (stores.histories[id]?.items ?? []).compactMap { item -> String? in
             if case .user(let text) = item.content { text } else { nil }
+        }
+        var queued = pending[id] ?? []
+        // Started from a project's page, another window or another device: nothing was noted here, but the session
+        // keeps its first prompt. Its thread showed only "Working…" until the agent answered (2027-01-01 walk).
+        // Only while it starts or works: one that failed before its agent read the prompt isn't waiting for it.
+        if queued.isEmpty, sent.isEmpty, stores.histories.loaded.contains(id), let session = stores.sessions[id],
+            session.state.isRunning, let prompt = session.prompt, !prompt.isEmpty
+        {
+            queued = [PendingMessage(text: prompt, sentAt: session.createdAt)]
         }
         return queued.filter { message in
             guard !message.queued, let index = sent.firstIndex(of: message.text) else { return true }
@@ -32,9 +43,10 @@ extension SessionsModel {
 
     /// What a session did last, from its conversation once loaded: its newest step, or the start of its newest answer.
     func lastAction(_ id: String) -> String? {
+        let live = stores.sessions[id]?.state.isRunning == true
         for item in (stores.histories[id]?.items ?? []).reversed() {
             switch item.content {
-            case .step(let step): return StepText.title(step)
+            case .step(let step): return StepText.row(step, live: live)
             case .message(let message):
                 if let sentence = Self.firstSentence(message.text) { return sentence }
             default: continue
@@ -77,9 +89,23 @@ extension SessionsModel {
         return DiffLine.total(files.map { DiffLine.counts(DiffLine.lines(patch: $0.patch)) })
     }
 
+    /// Whether there is anything to review: the machine's diff once read, else any edit in the conversation. Counting
+    /// the lines is `changeCounts`, which costs far more.
+    func hasChanges(_ id: String) -> Bool {
+        if case .loaded(let files) = changes[id] { return !files.isEmpty }
+        return stores.histories[id]?.edits(in: id).isEmpty == false
+    }
+
+    /// Whether its branch may hold work to push: the machine's diff says so once read; before that (a row whose AI
+    /// Session was never opened), its edits or a branch it made.
+    func mayHaveChanges(_ session: Session) -> Bool {
+        if case .loaded = changes[session.id] { return hasChanges(session.id) }
+        return hasChanges(session.id) || session.branch != nil
+    }
+
     /// The size of a session's edits, once its conversation is loaded.
     private func editCounts(_ id: String) -> (added: Int, removed: Int)? {
-        guard let edits = stores.histories[id]?.edits, !edits.isEmpty else { return nil }
+        guard let edits = stores.histories[id]?.edits(in: id), !edits.isEmpty else { return nil }
         return StepText.counts(edits)
     }
 
@@ -97,6 +123,11 @@ extension SessionsModel {
 
     /// The agent's name, as everywhere else (`CoreStores.agentName`).
     func agentName(_ session: Session) -> String { stores.agentName(session) }
+
+    /// Another session that isn't put away carries the same title.
+    func sharesTitle(_ session: Session) -> Bool {
+        stores.sessions.records.contains { $0.id != session.id && $0.title == session.title && $0.archived != true }
+    }
 
     /// The machine's name, or nil when this Mac doesn't know it.
     func machineName(_ id: String) -> String? { stores.runners[id]?.name }
@@ -132,12 +163,30 @@ extension SessionsModel {
     /// the conversation, the list hidden until ⇧⌘F or ⌃⌘S (a narrow window's list already slides away).
     func show(_ id: String) {
         selection = id
-        guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden else { return }
+        guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden, aloneOnScreen() else { return }
         withAnimation(Motion.out(Motion.move)) { sidebarHidden = true }
+    }
+
+    /// Shows a session at one of its lines: "Open Session" on a search hit or on a memory's source.
+    func show(_ id: String, at seq: Int) {
+        show(id)
+        landing = Landing(session: id, seq: seq)
+    }
+
+    /// Shows a session with what it changed beside it: Review on a project's page.
+    func review(_ id: String) {
+        show(id)
+        panel = .changes
     }
 
     /// Shows the list, beside the conversation or, in a narrow window, over it.
     func showList() {
         if narrow { listOver = true } else { sidebarHidden = false }
     }
+}
+
+/// A line of a session to land on: the `seq` of the row in its history.
+struct Landing: Equatable {
+    let session: String
+    let seq: Int
 }

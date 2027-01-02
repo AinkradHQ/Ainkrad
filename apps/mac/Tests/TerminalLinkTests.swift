@@ -77,6 +77,24 @@ struct TerminalLinkTests: TerminalFixtures {
         link.detach()
     }
 
+    @Test func comingBackFromRestSaysNothingWasResumed() async throws {
+        let first = ScriptedSocket([size(80, 24, mine: true), live(0), output(0, "ab")], holdOpen: true)
+        let second = ScriptedSocket([size(80, 24, mine: true), live(2), output(2, "c")], holdOpen: true)
+        let sockets = ScriptedSockets([first, second])
+        let engine = FakeEngine()
+        let link = TerminalLink(
+            id: "t", open: { _ in try await sockets.next() }, engine: engine,
+            sleep: { if $0 > .seconds(1) { try await Task.sleep(for: .seconds(60)) } })
+        link.layoutWait = .zero
+        link.start()
+        try await until { engine.fed.count == 1 }
+        link.rest()
+        link.wake()
+        try await until { engine.fed.count == 2 }
+        #expect(link.note == nil)
+        link.detach()
+    }
+
     /// Bytes typed for the person (Install on Host…) wait for the link: sent once, after the screen's size; once it
     /// is up, they go at once.
     @Test func bytesSentBeforeAttachGoOnceAfterTheSize() async throws {

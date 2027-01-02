@@ -22,6 +22,18 @@ struct ShellModelTests {
         #expect(shell.route == .sessions)
     }
 
+    @Test func noKeyAnswersUnderAMenuOrTheOverview() {
+        let scratch = Scratch()
+        let shell = ShellModel(defaults: scratch.defaults)
+        shell.go(.projects)
+        #expect(shell.answersKeys(Route.projects) && shell.answersKeys(AppWindow.projects))
+        shell.openMenu = .asks
+        #expect(!shell.answersKeys(Route.projects) && !shell.answersKeys(AppWindow.projects))
+        shell.openMenu = nil
+        shell.toggleOverview()
+        #expect(shell.strip.overview && !shell.answersKeys(AppWindow.projects))
+    }
+
     @Test func unknownCountsStayQuiet() {
         let shell = ShellModel()
         #expect(shell.link == .notConnected)
@@ -70,6 +82,36 @@ struct ShellModelTests {
         #expect(StatusLook(.machines, shell, updates).mark == GlassInk.red)
     }
 
+    @MainActor private final class Sent { var all: [Bool] = [] }
+
+    @Test func aSecondClickOnAnAnswerSendsNothing() async throws {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        let sent = Sent()
+        shell.answerAsk = { _, _, allow in
+            sent.all.append(allow)
+            return nil
+        }
+        shell.perform(.answer(id: "s1", ask: "a1", allow: true))
+        #expect(shell.answering == ["s1/a1"], "its buttons wait")
+        shell.perform(.answer(id: "s1", ask: "a1", allow: false))
+        // Request ids are counted per session: another session's "a1" is another request.
+        shell.perform(.answer(id: "s2", ask: "a1", allow: true))
+        for _ in 0..<300 where !shell.answering.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent.all == [true, true])
+    }
+
+    @Test func settingsOpenOnThePageAskedFor() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.showSettings(.decisions)
+        #expect(shell.settingsOpen && shell.settings.page == .decisions)
+    }
+
+    @Test func aWaitingDecisionOpensTheBellNotAISessions() {
+        #expect(!Greeting.opensBell(items(2)))
+        let decision = ShellItem(id: "d", title: "t", detail: "", decision: "d1")
+        #expect(Greeting.opensBell(items(1) + [decision]))
+    }
+
     @Test func aDropOnNothingFloatsBackAndOnAWindowStacks() {
         let shell = ShellModel(defaults: Scratch().defaults)
         shell.go(.sessions)
@@ -82,6 +124,77 @@ struct ShellModelTests {
         #expect(shell.dropTarget?.action == .stack(onto: 0))
         shell.endDrag()
         #expect(shell.strip.columns.map(\.apps) == [[.sessions, .projects]])
+    }
+
+    private func undo(_ shell: ShellModel) {
+        guard case .undo(let run) = shell.toast?.action else { return }
+        run()
+    }
+
+    @Test func aFourthWindowSaysItMovedAndUndoTakesItBack() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        #expect(shell.toast == nil)
+        shell.go(.brain)
+        #expect(shell.toast?.message == "Brain moved to screen 3")
+        undo(shell)
+        #expect(shell.strip.tabs == [.sessions, .projects, .machines] && !shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func undoAfterTwoWidthStepsPutsTheNeighbourBack() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.focusWindow(.sessions)
+        let before = shell.strip.columns
+        shell.cycleWidth()
+        shell.cycleWidth()
+        #expect(shell.toast?.message == "Machines moved to screen 3")
+        undo(shell)
+        #expect(shell.strip.columns == before)
+    }
+
+    @Test func theToastNamesTheWindowThatChangedScreen() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.cycleWidth()
+        shell.cycleWidth()
+        #expect(shell.toast?.message == "Projects moved to screen 3")
+    }
+
+    @Test func changingANewWindowsWidthNeverOffersToCloseIt() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.cycleWidth()
+        #expect(shell.toast == nil && shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func undoLeavesTheOverviewOpen() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.toggleOverview()
+        undo(shell)
+        #expect(shell.strip.overview && !shell.strip.openApps.contains(.brain))
+    }
+
+    @Test func arrangingAgainEndsTheOfferToUndo() {
+        let shell = ShellModel(defaults: Scratch().defaults)
+        shell.go(.sessions)
+        shell.go(.projects)
+        shell.go(.machines)
+        shell.go(.brain)
+        shell.close(.sessions)
+        #expect(shell.toast == nil)
     }
 
     @Test func aTabInFullScreenSwapsTheFullScreenWindow() {
@@ -109,18 +222,29 @@ struct ShellModelTests {
     @Test func answeringRemovesTheQuestionAndClosesTheLauncher() async {
         let shell = ShellModel()
         shell.asks = items(2)
+        shell.asks?[0].request = "ask-0"
         shell.launcherOpen = true
-        let sent = AsyncStream<(String, Bool)>.makeStream()
-        shell.answerAsk = { id, allow in
-            sent.continuation.yield((id, allow))
+        let sent = AsyncStream<(String, String, Bool)>.makeStream()
+        shell.answerAsk = { id, request, allow in
+            sent.continuation.yield((id, request, allow))
             return nil
         }
-        shell.perform(.answer(id: "0", allow: true))
-        #expect(shell.asks?.map(\.id) == ["1"])
+        shell.perform(.answer(id: "0", ask: "ask-0", allow: true))
         #expect(!shell.launcherOpen)
         var iterator = sent.stream.makeAsyncIterator()
         let answer = await iterator.next()
-        #expect(answer?.0 == "0" && answer?.1 == true)
+        #expect(answer?.0 == "0" && answer?.1 == "ask-0" && answer?.2 == true)
+        #expect(await until { shell.asks?.map(\.id) == ["1"] })
+    }
+
+    @Test func aRefusedAnswerLeavesTheQuestionOnTheBell() async {
+        let shell = ShellModel()
+        shell.asks = items(1)
+        shell.asks?[0].request = "ask-0"
+        shell.answerAsk = { _, _, _ in "It asks something else now." }
+        shell.perform(.answer(id: "0", ask: "ask-0", allow: true))
+        #expect(await until { shell.toast != nil })
+        #expect(shell.asks?.map(\.id) == ["0"])
     }
 
     @Test func openingASessionGoesToAISessions() {

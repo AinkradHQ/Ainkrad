@@ -7,13 +7,13 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::brain::remind;
-use crate::decisions::permission;
+use crate::decisions::{permission, session_model};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
 use crate::models::{Session, State};
 use crate::session_state::{self, Action, Input, Snapshot};
-use crate::{session_attachments, session_updates};
+use crate::{permission_rules, session_attachments, session_updates};
 
 /// Sends the user's next turn. The session counts as working at once, so a second prompt
 /// can't slip in before the machine reports back.
@@ -66,15 +66,21 @@ pub async fn answer(session: Session, ask_id: String, option_id: String) -> lara
     {
         permission::took_in(&id).await?;
     }
-    reply(session, ask_id, option_id.clone()).await?;
+    reply(session, ask_id, option_id.clone(), None).await?;
     if let Some(ask) = ask {
         permission::answered(&id, &ask, &option_id).await;
     }
     Ok(())
 }
 
-/// Sends the answer to the open permission request.
-pub async fn reply(session: Session, ask_id: String, option_id: String) -> laravel::Result<()> {
+/// Sends the answer to the open permission request. `rule`: the kind of the person's own rule
+/// ([`permission_rules`]) that answers it, for the answer's row.
+pub async fn reply(
+    session: Session,
+    ask_id: String,
+    option_id: String,
+    rule: Option<String>,
+) -> laravel::Result<()> {
     check(
         &session,
         Action::Answer,
@@ -95,6 +101,7 @@ pub async fn reply(session: Session, ask_id: String, option_id: String) -> larav
     let row = Update::Answer {
         ask_id: ask_id.clone(),
         option_id: option_id.clone(),
+        rule: rule.clone(),
     };
     let hub = laravel::resolve::<Hub>().await?;
     if !hub.online(&session.runner_id) {
@@ -120,6 +127,7 @@ pub async fn reply(session: Session, ask_id: String, option_id: String) -> larav
         session_id: fresh.id.clone().into(),
         ask_id,
         option_id,
+        rule,
     };
     if hub.send(&fresh.runner_id, frame).await {
         return Ok(());
@@ -129,7 +137,8 @@ pub async fn reply(session: Session, ask_id: String, option_id: String) -> larav
 }
 
 /// Answers the open ask at once with its `allow_once` option, as a person would, when the
-/// session allows its tool's kind. An ask that just came in (`new`) and isn't allowed that way
+/// session allows its tool's kind, or the person always allows that kind of command in the
+/// project ([`permission_rules`]). An ask that just came in (`new`) and isn't allowed that way
 /// is decided about ([`permission`]): for a person who is away it may be answered too. Other
 /// asks stay open.
 pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<()> {
@@ -144,7 +153,11 @@ pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<(
         if permission::takes_in(&ask) {
             permission::took_in(&id).await?;
         }
-        return reply(session, ask.ask_id, option).await;
+        return reply(session, ask.ask_id, option, None).await;
+    }
+    if let Some((rule, option)) = permission_rules::answering(&session, &ask).await? {
+        reply(session, ask.ask_id, option, Some(rule.kind.clone())).await?;
+        return permission_rules::used(rule).await;
     }
     let picked = match new {
         true => permission::pick(&session, &ask).await,
@@ -153,7 +166,7 @@ pub async fn answer_if_allowed(session: Session, new: bool) -> laravel::Result<(
     let Some(option) = picked else {
         return Ok(());
     };
-    let sent = reply(session, ask.ask_id.clone(), option).await;
+    let sent = reply(session, ask.ask_id.clone(), option, None).await;
     if sent.is_err() {
         permission::unsent(&id, &ask.ask_id).await;
     }
@@ -216,11 +229,24 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
 pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
     let theirs = (id == "model").then(|| value.clone());
+    // A new model is said in the thread, where the agent takes it: a turn under way ends on the
+    // one before, and nothing else records that the session ran on both.
+    let note = match theirs
+        .as_ref()
+        .filter(|model| session.model.as_ref() != Some(*model))
+    {
+        Some(model) => {
+            let offered = session.offered_models().await?.unwrap_or_default();
+            let name = session_model::name(&offered, model);
+            Some(format!("Model changed to {name}."))
+        }
+        None => None,
+    };
     let frame = Down::SessionConfig {
         session_id: session.id.clone().into(),
         config_id: id,
         value,
-        note: None,
+        note,
     };
     let Some(model) = theirs else {
         return send(&session, frame).await;

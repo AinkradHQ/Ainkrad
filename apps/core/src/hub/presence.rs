@@ -82,6 +82,8 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
         agents,
         slots,
         memory_mb,
+        tools,
+        renews_github,
         api,
         update,
         ..
@@ -109,6 +111,8 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
             agents,
             slots: slots.and_then(|n| i32::try_from(n).ok()),
             memory_mb: memory_mb.and_then(|n| i32::try_from(n).ok()),
+            tools: tools.and_then(|tools| serde_json::to_value(tools).ok()),
+            renews_github,
             last_seen_at: Some(seen_now())
         })
         .await?;
@@ -118,20 +122,53 @@ pub(super) async fn online(device: &mut Device, hello: Up) -> laravel::Result<()
     .await
 }
 
-/// Records when Core last heard from the machine, and `runner.offline`. A revoked machine says nothing: its
-/// `device.revoked` already took it off every list, and a late `runner.offline` would put it back. The row is locked
-/// first, so a revoke committing meanwhile is seen here; the event carries the row as it is now (a rename while linked).
-pub async fn offline(device: Device) -> laravel::Result<()> {
+/// Keeps a machine's memory from its heartbeat. The figure is stored when it moved by a gigabyte;
+/// clients hear of it (`runner.online`, the machine as it is now) only when it turns short of
+/// memory or has enough again, so a heartbeat every 20 seconds doesn't fill the event log.
+pub(super) async fn memory(runner: &str, free_mb: u64, low: bool) -> laravel::Result<()> {
     db::transaction(async |_| {
-        let live: Option<String> = db::table("devices")
-            .filter(db::col("id").eq(&device.id) & db::col("revoked_at").is_null())
-            .lock_for_update()
-            .value("id")
-            .await?;
-        if live.is_none() {
+        let Some(mut device) = locked_live(runner).await? else {
+            return Ok(());
+        };
+        let free = i32::try_from(free_mb).unwrap_or(i32::MAX);
+        let turned = device.low_memory.unwrap_or(false) != low;
+        let moved = (device.free_memory_mb).is_none_or(|was| (was - free).abs() >= 1024);
+        if !turned && !moved {
             return Ok(());
         }
-        let Some(mut device) = Device::find(&device.id).await? else {
+        update!(device {
+            free_memory_mb: Some(free),
+            low_memory: Some(low)
+        })
+        .await?;
+        if turned {
+            event_log::append("runner.online", &device.id, device.to_runner(true)).await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The machine as stored now, unless it was revoked. Its row is locked until the transaction
+/// ends, so a revoke committing meanwhile is seen here. Call inside a transaction.
+async fn locked_live(id: &str) -> laravel::Result<Option<Device>> {
+    let live: Option<String> = db::table("devices")
+        .filter(db::col("id").eq(id) & db::col("revoked_at").is_null())
+        .lock_for_update()
+        .value("id")
+        .await?;
+    match live {
+        Some(id) => Device::find(&id).await,
+        None => Ok(None),
+    }
+}
+
+/// Records when Core last heard from the machine, and `runner.offline`. A revoked machine says nothing: its
+/// `device.revoked` already took it off every list, and a late `runner.offline` would put it back. The event carries
+/// the row as it is now (a rename while linked).
+pub async fn offline(device: Device) -> laravel::Result<()> {
+    db::transaction(async |_| {
+        let Some(mut device) = locked_live(&device.id).await? else {
             return Ok(());
         };
         update!(device {

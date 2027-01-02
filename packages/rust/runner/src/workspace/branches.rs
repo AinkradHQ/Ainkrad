@@ -159,16 +159,94 @@ impl Workspace {
         let mut reply = BranchesReply::default();
         for tree in &trees {
             let (current, names) = self.tree_branches(session, tree)?;
+            let mut bases = BTreeMap::new();
+            for name in &names {
+                let base = self.grown_from(session, tree, Some(name))?;
+                // `HEAD`: the repo's default branch, which Core names itself.
+                if base != "HEAD" {
+                    bases.insert(name.clone(), base);
+                }
+            }
             match &tree.name {
-                None => (reply.current, reply.names) = (current, names),
+                None => (reply.current, reply.names, reply.bases) = (current, names, bases),
                 Some(repo) => reply.repos.push(RepoBranches {
                     repo: repo.clone(),
                     current,
                     names,
+                    bases,
                 }),
             }
         }
         Ok(reply)
+    }
+
+    /// The branch of origin that the session's branch `name` (what is checked out, when `None`)
+    /// grew from, which its pull request targets: the one the session started on, unless the
+    /// work began on another, as when the agent cut its branch from a pull request's (2027-01-01
+    /// walk). Never `name` itself, nor a branch that holds a commit made here: that one was cut
+    /// from this, or is this one pushed.
+    // ponytail: a second branch cut from the session's first one still names the start; look at
+    // the session's other branches if stacked branches in one session matter.
+    pub(super) fn grown_from(
+        &self,
+        session: &str,
+        tree: &Tree,
+        name: Option<&str>,
+    ) -> Result<String> {
+        let work = &tree.path;
+        let start = self.base(session, tree)?;
+        let tip = name.map_or_else(|| "HEAD".to_owned(), |name| format!("refs/heads/{name}"));
+        let made = made_here(work, &tip)?;
+        let began = match &made {
+            Some(first) => parent(work, first)?,
+            None => None,
+        };
+        let from = began.as_deref().unwrap_or(&tip);
+        let format = format!("--format=%(ahead-behind:{from}) %(refname:lstrip=3)");
+        // Exit 128 or 129: a git that can't count (before 2.41), so the start stands.
+        let counted = run(
+            work,
+            ["for-each-ref", &format, "refs/remotes/origin"],
+            &[0, 128, 129],
+            &BTreeMap::new(),
+        )?;
+        if !counted.status.success() {
+            return Ok(start);
+        }
+        let counted = text(&counted);
+        // How many commits up to where the work began each branch lacks, then how many it has
+        // beyond there.
+        let mut nearer: Vec<(usize, usize, &str)> = Vec::new();
+        let mut started = usize::MAX;
+        for line in counted.lines() {
+            let mut fields = line.splitn(3, ' ');
+            let (Some(Ok(beyond)), Some(Ok(lacks)), Some(branch)) = (
+                fields.next().map(str::parse::<usize>),
+                fields.next().map(str::parse::<usize>),
+                fields.next(),
+            ) else {
+                continue;
+            };
+            if branch == start {
+                started = lacks;
+            }
+            // `HEAD` is origin's name for its default branch, listed under its own name too.
+            if branch != "HEAD" && Some(branch) != name {
+                nearer.push((lacks, beyond, branch));
+            }
+        }
+        nearer.retain(|(lacks, ..)| *lacks < started);
+        nearer.sort_unstable();
+        for (_, _, branch) in nearer {
+            let cut_from_this = match &made {
+                Some(first) => is_ancestor(work, first, &format!("origin/{branch}"))?,
+                None => false,
+            };
+            if !cut_from_this {
+                return Ok(branch.to_owned());
+            }
+        }
+        Ok(start)
     }
 
     /// The branch checked out in `tree` (`None` while detached) and every branch it was on that
@@ -248,8 +326,73 @@ impl Workspace {
     }
 }
 
+/// Whether a reflog entry is a commit made in this worktree, as opposed to one it moved to (a
+/// checkout, a reset, a fast-forward, where a rebase starts and ends).
+fn makes_a_commit(what: &str) -> bool {
+    const MAKES: [&str; 5] = ["commit", "cherry-pick", "revert", "am:", "rebase ("];
+    const MOVES: [&str; 3] = ["rebase (start)", "rebase (finish)", "rebase (abort)"];
+    let starts = |kinds: &[&str]| kinds.iter().any(|kind| what.starts_with(kind));
+    (starts(&MAKES) && !starts(&MOVES)) || what.contains(": Merge made by")
+}
+
+/// The first commit made in this worktree that `rev` still holds.
+fn made_here(work: &Path, rev: &str) -> Result<Option<String>> {
+    // Exit 128: no reflog yet.
+    let log = text(&run(
+        work,
+        ["reflog", "show", "--format=%H %gs", "HEAD"],
+        &[0, 128],
+        &BTreeMap::new(),
+    )?);
+    for line in log.lines().rev() {
+        let Some((commit, what)) = line.split_once(' ') else {
+            continue;
+        };
+        if makes_a_commit(what) && is_ancestor(work, commit, rev)? {
+            return Ok(Some(commit.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+/// The commit the session's own work on `rev` began from: the one before the first it made here.
+/// `None` when it made none.
+pub(super) fn began(work: &Path, rev: &str) -> Result<Option<String>> {
+    match made_here(work, rev)? {
+        Some(first) => parent(work, &first),
+        None => Ok(None),
+    }
+}
+
+/// The commit before `commit`; `None` for a repo's very first.
+fn parent(work: &Path, commit: &str) -> Result<Option<String>> {
+    // Exit 1: it has none.
+    let found = run(
+        work,
+        ["rev-parse", "--verify", "--quiet", &format!("{commit}^")],
+        &[0, 1],
+        &BTreeMap::new(),
+    )?;
+    Ok(found
+        .status
+        .success()
+        .then(|| text(&found).trim().to_owned()))
+}
+
+/// Whether `rev` holds `commit`.
+pub(super) fn is_ancestor(work: &Path, commit: &str, rev: &str) -> Result<bool> {
+    // Exit 1: it doesn't. Exit 128: git no longer has the commit.
+    let held = run(
+        work,
+        ["merge-base", "--is-ancestor", commit, rev],
+        &[0, 1, 128],
+        &BTreeMap::new(),
+    )?;
+    Ok(held.status.success())
+}
+
 /// The branch checked out; `None` while detached.
-fn current_branch(work: &Path) -> Result<Option<String>> {
+pub(super) fn current_branch(work: &Path) -> Result<Option<String>> {
     let name = text(&git(work, ["branch", "--show-current"])?)
         .trim()
         .to_owned();
@@ -257,7 +400,7 @@ fn current_branch(work: &Path) -> Result<Option<String>> {
 }
 
 /// Whether the shared clone has a branch `name`.
-fn has_branch(work: &Path, name: &str) -> Result<bool> {
+pub(super) fn has_branch(work: &Path, name: &str) -> Result<bool> {
     let tip = format!("refs/heads/{name}");
     // Exit 1: no such branch.
     let found = run(

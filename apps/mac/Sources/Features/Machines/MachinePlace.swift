@@ -140,6 +140,14 @@ struct MachinePlace: View {
                 )
                 .padding(.bottom, Space.s1)
             }
+            if let short = MachineFacts.shortOfMemory(runner) {
+                CoreNotice(
+                    symbol: "memorychip", title: short,
+                    text:
+                        "AI Sessions on \(runner.name) get slow. New ones go to another machine when one is free; stop one here to give it room.",
+                    tone: .caution)
+            }
+            MachineNeedsMore(runner: runner)
             heading("Slots", slots.total.map { "\(MachineFacts.plural($0, "AI Session")) at once" + free(slots) } ?? "")
             Tree(inset: Space.s8 + Space.s1, trunk: MapSize.pageBranch - 1, tail: MapSize.pageTail) {
                 ForEach(slots.running, id: \.id) { SlotBranch(runner: runner, session: $0) }
@@ -209,6 +217,7 @@ struct MachinePlace: View {
                 }
                 InfoRow("Machine ID", runner.id).help("Select and press ⌘C to copy")
             }
+            MachineToolsSections(runner: runner)
             let projects = model.projects(on: runner)
             // In the column whenever the strip has no fan for it: below 1100, or when no project runs here at all.
             if !wide || projects.isEmpty {
@@ -388,7 +397,7 @@ private struct SlotBranch: View {
                 if let session {
                     HStack(spacing: Space.s2) {
                         if !waiting {
-                            Text(MachineFacts.stateWord(session.state)).fontWeight(.semibold)
+                            Text(session.phaseLabel).fontWeight(.semibold)
                                 .foregroundStyle(session.state == .asking ? GlassInk.amberInk : GlassInk.live)
                         }
                         Text(session.title).fontWeight(.semibold).foregroundStyle(GlassInk.primary).lineLimit(1)

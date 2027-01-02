@@ -70,6 +70,8 @@ fn hello() -> Up {
         sessions: vec![],
         slots: Some(4),
         memory_mb: None,
+        tools: None,
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,
@@ -103,10 +105,21 @@ async fn hello_comes_first_then_frames_flow_both_ways() {
             ack: vec![]
         }
     );
-    assert_eq!(receive(&mut core).await, Up::Pong);
+    // Each pong says how much memory the machine has left.
+    assert!(matches!(
+        receive(&mut core).await,
+        Up::Pong {
+            free_memory_mb: Some(_),
+            low_memory: Some(_)
+        }
+    ));
 
-    to_core.send(Up::Pong).await.unwrap();
-    assert_eq!(receive(&mut core).await, Up::Pong);
+    let bare = Up::Pong {
+        free_memory_mb: None,
+        low_memory: None,
+    };
+    to_core.send(bare.clone()).await.unwrap();
+    assert_eq!(receive(&mut core).await, bare);
 
     // The sessions closing their side stops the link.
     drop(to_core);

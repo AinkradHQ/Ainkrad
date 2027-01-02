@@ -3,17 +3,22 @@ import AinkradUI
 import Foundation
 
 /// The open project's page, as the person left it: the section, the timeline loaded so far and where it is scrolled to,
-/// and the stale branches picked for deletion.
+/// and the branches picked for deletion.
 struct ProjectPageState: Equatable {
     var section = ProjectSection.overview
     var timeline = TimelineState()
+    /// The branches ticked on Branches & Pull Requests ("repo/name"); none until the person ticks one.
     var picked: Set<String> = []
+    /// Which branches that page shows.
+    var branchKind = BranchKind.all
     /// What the header's field starts from: the project, or a repo picked in Repos.
     var focus = StartFocus.project
     /// The pull request or branch row whose own field is open under it.
     var inline: StartFocus?
     /// Delete Branches… is asking.
     var confirmingDelete = false
+    /// Rename…'s sheet, from the ••• menu or the menu bar.
+    var renaming = false
     /// The header field asks for the cursor (a repo's "Start from here").
     var focusRequest = 0
     /// The waiting session whose choices are open under its row: "<id> now" or "<id> pulse".
@@ -28,8 +33,6 @@ struct ProjectPageState: Equatable {
     var removing: Components.Schemas.ProjectRepo?
     /// Delete Project… is asking.
     var deleting = false
-    /// Delete Branches… was asked from Pulse: what it deletes becomes a done row there.
-    var pulseDelete = false
 }
 
 /// One of Pulse's done rows: what happened, and how to take it back when it can be.
@@ -42,8 +45,8 @@ struct PulseDone: Equatable, Identifiable {
 
 /// What Undo puts back after an action on the project page.
 enum PageUndo: Equatable {
-    /// Stops and archives an AI Session just started.
-    case takeBack(session: String)
+    /// Stops and archives an AI Session just started; `restoring` the failed one it replaced (Try Again).
+    case takeBack(session: String, restoring: String? = nil)
     /// Makes deleted branches again at their last commits.
     case restore([RestoreBranch])
 }
@@ -107,6 +110,15 @@ extension ProjectsModel {
 
     static let pendingTries = 6
     static let pendingWait: Double = 4
+    /// How often an open page asks for its facts again, in seconds.
+    static let factsEvery: Double = 300
+
+    /// The branches and pull requests of the project's AI Sessions, as one value that changes when any does.
+    func branchesKey(of project: String) -> String {
+        sessions(of: project).flatMap { $0.branches ?? [] }
+            .map { "\($0.repo ?? "")/\($0.name) \($0.prUrl ?? "")" }
+            .joined(separator: "\n")
+    }
 
     // MARK: Timeline
 
@@ -149,9 +161,9 @@ extension ProjectsModel {
 
     // MARK: Starting from here
 
-    /// Why an AI Session can't start in the project now, or nil when it can.
-    func startBlocker(_ project: Project) -> String? {
-        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
+    /// Why an AI Session can't start in the project now, with what was `picked` beside the box, or nil when it can.
+    func startBlocker(_ project: Project, picked: SessionDraft? = nil) -> String? {
+        let draft = picked ?? SessionDraft(project: project.id, preset: .stored(defaults))
         guard let runner = draft.runner(in: stores) else { return "Add a machine first: AI Sessions run on one." }
         guard runner.online else { return "\(runner.name) is offline. AI Sessions can start once it's back." }
         // Short: the header's field is narrow, and Open Machines beside it says what to do.
@@ -167,10 +179,14 @@ extension ProjectsModel {
     /// Starts an AI Session in the project, focused where it was started from, and shows it in Overview's Now, where it
     /// is highlighted for a moment. The toast opens it, or takes it back (stops and archives it); a caller that says
     /// its own words (Pulse) passes `toast: false`. The session when it started.
+    /// `picked` holds what was chosen beside the box (agent, mode, machine); without one, Settings' defaults.
     @discardableResult
-    func start(_ prompt: String, focus: StartFocus, in project: Project, toast: Bool = true) async -> Session? {
+    func start(
+        _ prompt: String, focus: StartFocus, in project: Project, picked: SessionDraft? = nil, toast: Bool = true
+    ) async -> Session? {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let draft = SessionDraft(project: project.id, preset: .stored(defaults))
+        var draft = picked ?? SessionDraft(preset: .stored(defaults))
+        draft.project = project.id
         guard !text.isEmpty, !starting, let core, let agent = draft.agent(in: stores) else { return nil }
         starting = true
         defer { starting = false }
@@ -216,15 +232,39 @@ extension ProjectsModel {
         try? await stores.histories.open(id, using: core)
     }
 
-    /// Undo on the start toast: stops the session just started and archives it (Find still finds it).
-    func takeBack(_ session: String) async {
+    /// Undo on the start toast: stops the session just started and archives it (Find still finds it). After Try Again
+    /// the failed one it replaced comes back.
+    func takeBack(_ session: String, restoring failed: String? = nil) async {
         await send { core throws(CoreError) in
             _ = try await core.call { try await $0.cancelSession(path: .init(id: session)).accepted }
-            let archived = try await core.call {
-                try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: true))).ok.body.json
-            }
-            stores.sessions.upsert(archived)
+            try await archive(session, true, on: core)
+            if let failed { try await archive(failed, false, on: core) }
         }
+    }
+
+    /// Reviewed: puts a session away, off "Ready to review" (Find still finds it), with Undo. Nothing ever left that
+    /// list but by the session's own ••• menu, so it grew to ten (2027-01-01 walk).
+    func archive(_ session: String) async {
+        let done = await send { core throws(CoreError) in try await archive(session, true, on: core) }
+        guard done else { return }
+        showToast(
+            ToastItem(
+                "AI Session archived", help: "Find still finds it",
+                action: .undo { [weak self] in
+                    Task {
+                        _ = await self?.send { core throws(CoreError) in
+                            try await self?.archive(session, false, on: core)
+                        }
+                    }
+                }))
+    }
+
+    /// Puts a session away, or brings it back.
+    func archive(_ session: String, _ archived: Bool, on core: CoreConnection) async throws(CoreError) {
+        let updated = try await core.call {
+            try await $0.updateSession(path: .init(id: session), body: .json(.init(archived: archived))).ok.body.json
+        }
+        stores.sessions.upsert(updated)
     }
 
     // MARK: The ••• menu
@@ -259,8 +299,7 @@ extension ProjectsModel {
         defer { creating = false }
         var added: [String] = []
         for pick in draft.picks {
-            let branch = pick.branch.trimmingCharacters(in: .whitespaces)
-            let body = Components.Schemas.NewProjectRepo(url: pick.url, defaultBranch: branch.isEmpty ? nil : branch)
+            let body = pick.request
             do {
                 _ = try await core.call {
                     try await $0.addProjectRepo(path: .init(id: project), body: .json(body)).created

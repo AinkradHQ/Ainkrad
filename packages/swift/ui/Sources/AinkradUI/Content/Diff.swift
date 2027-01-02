@@ -94,24 +94,27 @@ public struct DiffLine: Equatable, Sendable {
 }
 
 /// A diff drawn as code: green added lines, red removed lines, quiet kept lines, in monospaced text that scrolls
-/// sideways rather than wrapping. Long diffs scroll inside `maxHeight`.
+/// sideways rather than wrapping. Long diffs scroll inside `maxHeight`. `wraps`: long lines wrap instead, where
+/// every one must be read whole (a change to allow).
 public struct CoreDiffView: View {
     let lines: [DiffLine]
     let maxHeight: CGFloat
+    let wraps: Bool
     @Environment(\.corePalette) private var palette
 
-    public init(_ lines: [DiffLine], maxHeight: CGFloat = 320) {
+    public init(_ lines: [DiffLine], maxHeight: CGFloat = 320, wraps: Bool = false) {
         self.lines = lines
         self.maxHeight = maxHeight
+        self.wraps = wraps
     }
 
     @State private var width: CGFloat = 0
 
     public var body: some View {
-        ScrollView([.vertical, .horizontal]) {
+        ScrollView(wraps ? .vertical : [.vertical, .horizontal]) {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: Space.s2) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
                         Text(sign(line.kind)).foregroundStyle(ink(line.kind)).frame(width: Space.s2)
                         Text(line.text.isEmpty ? " " : line.text).foregroundStyle(ink(line.kind))
                     }
@@ -123,8 +126,9 @@ public struct CoreDiffView: View {
             .coreFont(size: MacTextSize.meta, design: .monospaced)
             .textSelection(.enabled)
             .padding(.vertical, Space.s1)
-            // At least as wide as the well, so the line fills span it; longer lines scroll sideways.
-            .frame(minWidth: width, alignment: .leading)
+            // At least as wide as the well, so the line fills span it; longer lines scroll sideways. A wrapping view
+            // takes the width it is given: a floor read from itself would never let it get narrower again.
+            .frame(minWidth: wraps ? nil : width, alignment: .leading)
         }
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width

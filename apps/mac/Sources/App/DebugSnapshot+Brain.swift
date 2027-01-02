@@ -33,7 +33,7 @@ extension DebugSnapshot {
         case "brainconfirm": if let draft = brain.adding { brain.confirm(draft) }
         case "brainopen":
             if let index = Int(value), brain.hits.indices.contains(index - 1) {
-                brain.openSession(brain.hits[index - 1].sessionId)
+                brain.openSession(brain.hits[index - 1].sessionId, Int(brain.hits[index - 1].seq))
             }
         case "braintold": brain.showTold()
         default: break

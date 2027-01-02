@@ -73,6 +73,8 @@ pub fn run(state: &State) -> Result<()> {
             sessions: outbox.marks(),
             slots: Some(said.load(Ordering::SeqCst)),
             memory_mb,
+            tools: Some(tools::found()),
+            renews_github: Some(true),
             terminals: running.marks(),
             api: Some(ainkrad_protocol::API),
             update: crate::self_update::state(),
@@ -99,10 +101,17 @@ pub fn run(state: &State) -> Result<()> {
             }
             let mut every = tokio::time::interval(Duration::from_secs(600));
             every.tick().await;
+            let mut had = tools::found();
             loop {
                 every.tick().await;
                 let since = latest.installs();
                 latest.checked(agents::probe_all(&probed, &dir).await, since);
+                // A tool installed since (`gh`) is said without a restart.
+                let now = tools::found();
+                if now != had {
+                    had = now;
+                    let _ = tell.send(said_hello()).await;
+                }
             }
         });
         let frames = Frames {
@@ -298,6 +307,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::SessionPrompt { .. } => "session.prompt",
         Down::SessionAnswer { .. } => "session.answer",
         Down::SessionCancel { .. } => "session.cancel",
+        Down::SessionGitHub { .. } => "session.github",
         Down::SessionLogin { .. } => "session.login",
         Down::SessionEnd { .. } => "session.end",
         Down::SessionMode { .. } => "session.mode",
@@ -320,6 +330,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::TermResize(_) => "term.resize",
         Down::TermSignal { .. } => "term.signal",
         Down::TermClose { .. } => "term.close",
+        Down::TermCloseIdle { .. } => "term.close_idle",
         Down::TermAttach(_) => "term.attach",
         Down::Ping => "ping",
         Down::Unknown => "unknown",
@@ -362,6 +373,8 @@ mod tests {
                 sessions: vec![],
                 slots: Some(said.load(Ordering::SeqCst)),
                 memory_mb: None,
+                tools: None,
+                renews_github: None,
                 terminals: vec![],
                 api: None,
                 update: None,

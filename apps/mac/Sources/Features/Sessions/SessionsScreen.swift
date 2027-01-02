@@ -17,27 +17,28 @@ struct SessionsScreen: View {
         // The list sits beside the conversation only when both fit; the width comes from a GeometryReader (exactly what
         // the window or tile offers), never from the content, which overflowed a tiled third.
         GeometryReader { proxy in
+            // Decided in this pass: a value kept from the last one drew a frame with the list and the panel both,
+            // which took the conversation away and back.
+            let narrow = proxy.size.width < SidePanelWidth.listNeeds(panelOpen: model.panel != nil)
             HStack(spacing: 0) {
-                if !model.sidebarHidden, !model.narrow {
+                if !model.sidebarHidden, !narrow {
                     SessionsSidebar(searchFocused: $searchFocused)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                SessionDetail()
+                SessionDetail(window: proxy.size.width)
                     .coreIsland()
                     .padding(Space.s3)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
             .overlay(alignment: .leading) {
-                if model.narrow, model.listOver {
+                if narrow, model.listOver {
                     // Over the conversation: its own island, on the Look's background, never see-through.
                     SessionsSidebar(searchFocused: $searchFocused)
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
             }
             .clipped()
-            .onChange(of: proxy.size.width, initial: true) {
-                model.narrow = proxy.size.width < SessionsSidebar.width + Self.conversationBeside
-            }
+            .onChange(of: narrow, initial: true) { model.narrow = narrow }
         }
         .focusable()
         .focusEffectDisabled()
@@ -54,7 +55,7 @@ struct SessionsScreen: View {
 
     private func move(_ delta: Int) -> KeyPress.Result {
         // While a text box has focus the arrows move its cursor, never the list.
-        guard focused, !(NSApp.keyWindow?.firstResponder is NSText) else { return .ignored }
+        guard focused, NSApp.keyWindow?.isTyping != true else { return .ignored }
         model.move(delta)
         return .handled
     }

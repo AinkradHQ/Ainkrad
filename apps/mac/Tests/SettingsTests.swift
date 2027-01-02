@@ -18,7 +18,7 @@ struct SettingsPrefsTests {
         #expect(Prefs.branchPrefix(defaults) == nil)
         #expect(
             Prefs.Alert.allCases.filter { $0.isOn(defaults) }
-                == [.needsYou, .finished, .failed, .machineOffline, .decisionWaits])
+                == [.needsYou, .finished, .failed, .checksFailed, .decisionWaits, .machineOffline, .coreUpdated])
         #expect(PermissionLane.allowList(defaults) == ["read"])
         #expect(SessionPreset.stored(defaults) == SessionPreset(agent: "claude", model: .standard, mode: .manual))
     }
@@ -102,10 +102,19 @@ struct SettingsPrefsTests {
         for good in ["ahmed/", "ai-", "team/ahmed/", "x.y_z/", ""] {
             #expect(Prefs.prefixProblem(good) == nil, "\(good)")
         }
-        for bad in ["-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{", "a\\b"] {
+        for bad in [
+            "-x", "/x", "a b/", "a..b", "a//", ".hidden/", "a/.b", "x.lock/", "a~", "a:b", "a@{", "a\\b", "a`b",
+            "a$b", "a;b", "a|b", "a'b", "a\"b", "a\u{A0}b", "a\u{200B}b", "a\u{202E}b",
+        ] {
             #expect(Prefs.prefixProblem(bad) != nil, "\(bad)")
         }
         #expect(Prefs.prefixProblem(String(repeating: "a", count: 41)) != nil)
+        for good in ["main", "release/2.0", "release#1", "feat+x", ""] {
+            #expect(Prefs.branchProblem(good) == nil, "\(good)")
+        }
+        for bad in ["@", "a/", "a.", "x.lock", "main$(id)", "a b", String(repeating: "a", count: 256)] {
+            #expect(Prefs.branchProblem(bad) != nil, "\(bad)")
+        }
         defaults.set("bad prefix", forKey: Prefs.branchPrefix.key)
         #expect(Prefs.branchPrefix(defaults) == nil)
     }
@@ -201,6 +210,15 @@ struct SettingsPrefsTests {
     }
 }
 
+/// The line under this Mac's name in Settings.
+@MainActor
+struct ThisMacTests {
+    @Test func thisMacSaysTheNameItsMachineGoesBy() {
+        #expect(ThisMacModel.line(name: "Studio Mac", machine: "studio").contains("“studio”"))
+        #expect(ThisMacModel.line(name: "studio", machine: "studio") == ThisMacModel.line(name: "studio", machine: nil))
+    }
+}
+
 /// Copy Diagnostics never carries a secret.
 struct DiagnosticsTests {
     @Test func redactsTokensAndURLSecrets() {
@@ -249,5 +267,35 @@ struct MachineAlertTests {
         Runner(
             id: id, name: id, platform: "linux-x86_64", online: online,
             agents: [.init(id: "codex", name: "Codex", ready: ready, error: error)], version: "0.1.0", lastSeenAt: nil)
+    }
+}
+
+/// This Mac leaving its Core takes that Core's permission rules with it.
+@MainActor
+struct SettingsRulesResetTests {
+    @Test func aResetForgetsTheRules() async {
+        let model = PermissionRulesTests.FakeCore([PermissionRulesTests.rule("r1", "cargo test")]).model()
+        await model.load()
+        model.reset()
+        #expect(model.rules.isEmpty)
+    }
+}
+
+/// The guard's note rings once: a session already guarded when Ainkrad starts has said nothing new.
+@MainActor
+struct SessionAlertsGuardTests {
+    @Test func aSessionGuardedAtLaunchIsAlreadySeen() {
+        let stores = CoreStores()
+        var session = Session(
+            id: "s1", projectId: "p1", runnerId: "r", agent: "claude", title: "Harbor move", state: .working,
+            branch: nil, branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil),
+            error: nil, archived: false, createdAt: .now, updatedAt: .now)
+        session.workingSince = Date.now.addingTimeInterval(-SessionGuard.long - 60)
+        stores.sessions.load([session])
+        let scratch = Scratch()
+        let alerts = SessionAlerts(
+            shell: ShellModel(defaults: scratch.defaults), stores: stores, defaults: scratch.defaults)
+        alerts.start()
+        #expect(alerts.seenGuarded == ["s1"])
     }
 }

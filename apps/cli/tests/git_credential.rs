@@ -55,7 +55,7 @@ fn git_gets_the_token_for_github_only() {
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("token"), TOKEN).unwrap();
     let env = ainkrad_runner::github::env(Some(&folder), Path::new(env!("CARGO_BIN_EXE_ainkrad")));
-    assert_eq!(env["GH_TOKEN"], TOKEN);
+    assert!(!env.values().any(|value| value.contains(TOKEN)), "{env:?}");
 
     let github = fill(&home, &env, "github.com");
     assert!(

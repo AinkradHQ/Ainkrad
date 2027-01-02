@@ -101,7 +101,7 @@ pub(super) async fn stale(session: &str, rows: &[SessionUpdateRow]) -> laravel::
     }
     let about_code = db::query!(
         "SELECT m.id, m.body, m.why FROM memories m JOIN sessions s ON s.project_id = m.project_id
-         WHERE s.id = {session} AND m.kind IN ('fact', 'decision') AND m.deleted_at IS NULL AND m.recheck_at IS NULL
+         WHERE s.id = {session} AND m.kind IN ('fact', 'decision') AND NOT m.note AND m.deleted_at IS NULL AND m.recheck_at IS NULL
          ORDER BY m.id"
     )
     .select_as::<Names>()

@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use super::branches::{began, current_branch, is_ancestor};
 use super::{DIFF_CAP, FileDiff, TOO_LARGE, Tree, Workspace, check_branch, git, run, text};
 use crate::Result;
 
 impl Workspace {
-    /// What the session changed since it branched from `base`: commits, uncommitted edits and
-    /// new files. Patches add up to at most [`DIFF_CAP`]; the list stays whole.
+    /// What the session changed since it left the branch its work grew from, or since its own
+    /// work began when that is later: commits, uncommitted edits and new files. Patches add up
+    /// to at most [`DIFF_CAP`]; the list stays whole.
     /// Across repos, every repo's files (each with its `repo`), or `repo`'s alone.
     pub fn diff(&self, session: &str, repo: Option<&str>) -> Result<Vec<FileDiff>> {
         let trees = match repo {
@@ -34,15 +36,28 @@ impl Workspace {
     /// One repo's changes since its base, added to `files`.
     fn tree_diff(&self, session: &str, tree: &Tree, files: &mut Vec<FileDiff>) -> Result<()> {
         let work = &tree.path;
-        let base = self.base(session, tree)?;
+        let base = self.grown_from(session, tree, current_branch(work)?.as_deref())?;
         check_branch(&base)?;
-        let from = text(&git(
+        let forked = text(&git(
             work,
             ["merge-base", "HEAD", &format!("origin/{base}")],
         )?)
         .trim()
         .to_owned();
+        // Where its own work began, when that is later than where it left the base: it took up a
+        // branch that was there, and all of that branch isn't the session's change.
+        let from = match began(work, "HEAD")? {
+            Some(began) if is_ancestor(work, &forked, &began)? => began,
+            _ => forked,
+        };
         let listed = git(work, ["diff", "--name-status", "-z", "-M", &from])?;
+        // Every patch in one call: a call per file outlasted Core's wait once a branch differed
+        // in thousands of files, and Changes then showed nothing (2027-01-01 walk).
+        let whole = text(&git(
+            work,
+            ["-c", "core.quotePath=false", "diff", "-M", &from],
+        )?);
+        let mut patches = patches(&whole).into_iter();
         let mut fields = listed
             .stdout
             .split(|byte| *byte == 0)
@@ -62,7 +77,17 @@ impl Workspace {
                 Some('R') => "renamed",
                 _ => "modified",
             };
-            let patch = text(&git(work, ["diff", "-M", &from, "--", &path])?);
+            // A change of type (a file made a link) comes as two patches: one removes, one adds.
+            let parts = if code.starts_with('T') { 2 } else { 1 };
+            let patch: String = patches.by_ref().take(parts).collect();
+            // git quotes an unusual name in a patch's header: that file is asked for alone.
+            let named =
+                (patch.lines().next()).is_some_and(|head| head.ends_with(&format!(" b/{path}")));
+            let patch = if named {
+                patch
+            } else {
+                text(&git(work, ["diff", "-M", &from, "--", &path])?)
+            };
             files.push(FileDiff {
                 repo: tree.name.clone(),
                 path,
@@ -93,4 +118,18 @@ impl Workspace {
         }
         Ok(())
     }
+}
+
+/// The patches of one `git diff`, a file each, in the order git lists the files.
+fn patches(whole: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = whole
+        .match_indices("diff --git ")
+        .map(|(at, _)| at)
+        .filter(|at| *at == 0 || whole.as_bytes()[at - 1] == b'\n')
+        .collect();
+    starts.push(whole.len());
+    starts
+        .windows(2)
+        .map(|pair| &whole[pair[0]..pair[1]])
+        .collect()
 }

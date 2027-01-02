@@ -29,6 +29,21 @@ struct SetupTests {
         #expect(!setup.visible)
     }
 
+    /// The field took any length, and Core then said the code was wrong (2027-01-02 walk).
+    @Test(arguments: [
+        ("k7qf2m9x", "K7QF-2M9X"), ("K7QF-2M9X", "K7QF-2M9X"), (" k7qf 2m9x\n", "K7QF-2M9X"), ("k7q", "K7Q"),
+        ("K7QF-", "K7QF"), ("K7QF-2M9X-AND-MORE", "K7QF-2M9X"), ("", ""),
+    ])
+    func aTypedPairingCodeTakesCoresShape(typed: String, shown: String) {
+        #expect(SetupModel.shaped(typed) == shown)
+        let scratch = Scratch()
+        let setup = SetupModel(
+            account: CoreAccount(
+                shell: ShellModel(defaults: scratch.defaults), defaults: scratch.defaults, tokens: NoTokens()))
+        setup.code = typed
+        #expect(setup.code == shown)
+    }
+
     @Test func connectNeedsALinkOrBothFields() {
         let scratch = Scratch()
         let setup = SetupModel(

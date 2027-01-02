@@ -63,6 +63,16 @@ struct SessionTimelineTests {
         #expect(live == timeline)
     }
 
+    @Test(arguments: ["7", #"{"text":"x"}"#])
+    func aDescriptionThatIsNotTextDoesNotLoseTheCommand(description: String) throws {
+        let call =
+            #"{"sessionUpdate":"tool_call","toolCallId":"t","rawInput":{"command":"ls","description":\#(description)}}"#
+        let step = try #require(SessionTimeline(rows: [try acp(1, call)]).steps.first)
+        #expect(step.command == "ls")
+        #expect(step.purpose == nil)
+        #expect(step.input == nil)
+    }
+
     @Test func lateRowsLandInSeqOrderAndRepeatsAreIgnored() throws {
         let rows = [
             try row(1, "user", #"{"text":"Go","attachments":[]}"#),
@@ -176,6 +186,27 @@ struct SessionTimelineTests {
         #expect(end.stopReason == .error && end.error == "Usage limit reached")
     }
 
+    /// The agent's plan file in its home folder is no change to the session's work: only edits under its own folder are.
+    @Test func editsOutsideTheSessionsFolderAreNotItsChanges() throws {
+        func edit(_ seq: Int, _ path: String) throws -> SessionUpdateRow {
+            let diff = #"{"type":"diff","path":"\#(path)","oldText":null,"newText":"x\n"}"#
+            return try acp(
+                seq,
+                #"{"sessionUpdate":"tool_call","toolCallId":"t\#(seq)","title":"Write","kind":"edit","status":"completed","content":[\#(diff)]}"#
+            )
+        }
+        let timeline = SessionTimeline(rows: [
+            try edit(1, "/Users/sam/.claude/plans/tidy.md"),
+            try edit(2, "/Users/sam/.ainkrad/machine/work/ses_1/web/README.md"),
+            try edit(3, "docs/notes.md"),
+        ])
+        #expect(timeline.edits.count == 3)
+        #expect(
+            timeline.edits(in: "ses_1").map(\.path) == [
+                "/Users/sam/.ainkrad/machine/work/ses_1/web/README.md", "docs/notes.md",
+            ])
+    }
+
     /// A commit after Ainkrad's push leaves the pull request behind, even one made with the shell; a read doesn't.
     @Test func aCommitAfterThePushIsNew() throws {
         func after(_ command: String) throws -> Bool {
@@ -208,6 +239,43 @@ struct SessionTimelineTests {
         #expect(timeline.openAsk?.id == "a1")
         timeline.apply(try row(4, "answer", #"{"ask_id":"a1","option_id":"y"}"#))
         #expect(timeline.openAsk == nil)
+    }
+
+    @Test func aRequestSaysWhatAlwaysCoversAndARuleAnswersIt() throws {
+        let data =
+            #"{"ask_id":"a1","tool_call":{"toolCallId":"t1","title":"Run","kind":"execute"},"options":[{"option_id":"y","name":"Allow","kind":"allow_once"}],"always":"gh run view --log","parts":[{"command":"gh run view 4 --log","reads":true},{"command":"rm out.log","reads":false}]}"#
+        var timeline = SessionTimeline(rows: [try row(1, "ask", data)])
+        let open = try #require(timeline.openAsk)
+        #expect(open.always == "gh run view --log" && open.parts.map(\.reads) == [true, false] && open.rule == nil)
+        timeline.apply(try row(2, "answer", #"{"ask_id":"a1","option_id":"y","rule":"gh run view --log"}"#))
+        guard case .ask(let answered) = timeline.items[0].content else { throw Unexpected(timeline.items[0].content) }
+        #expect(answered.chosen?.kind == .allowOnce && answered.rule == "gh run view --log")
+        // A request from an older machine says neither.
+        let plain = #"{"ask_id":"a2","tool_call":{"toolCallId":"t2","title":"Run"},"options":[]}"#
+        let old = try #require(SessionTimeline(rows: [try row(1, "ask", plain)]).openAsk)
+        #expect(old.always == nil && old.parts.isEmpty)
+    }
+
+    /// A session that started on one model and ended on another says what each used (2027-01-01 walk).
+    @Test func eachModelKeepsTheTokensOfItsOwnTurns() throws {
+        func model(_ seq: Int, _ value: String) throws -> SessionUpdateRow {
+            try acp(
+                seq,
+                #"{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","currentValue":"\#(value)","options":[{"name":"Opus 5.5","value":"opus"},{"name":"Sonnet 5.5","value":"sonnet"}]}]}"#
+            )
+        }
+        func turn(_ seq: Int, _ input: Int, _ output: Int) throws -> SessionUpdateRow {
+            let usage = #"{"inputTokens":\#(input),"outputTokens":\#(output),"totalTokens":\#(input + output)}"#
+            return try row(seq, "turn_end", #"{"stop_reason":"end_turn","usage":\#(usage)}"#)
+        }
+        // The pick came while the first turn ran: the agent took it once that turn had ended.
+        let rows = [
+            try model(0, "opus"), try turn(1, 100, 10), try model(2, "sonnet"), try turn(3, 40, 4), try turn(4, 2, 1),
+        ]
+        let used = SessionTimeline(rows: rows).modelUse
+        #expect(used.map(\.model) == ["opus", "sonnet"])
+        #expect(used.map(\.input) == [100, 42])
+        #expect(used.map(\.output) == [10, 5])
     }
 
     @Test func rowsThisBuildCantReadAreSkipped() throws {

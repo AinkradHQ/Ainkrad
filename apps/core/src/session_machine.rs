@@ -103,16 +103,26 @@ pub async fn revert(session: &Session, repo: Option<String>, patch: String) -> l
     .map(drop)
 }
 
+/// What the person chose for a pull request before it opens. What is left out, Core works out.
+#[derive(Debug, Default)]
+pub struct PrChoice {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    /// The branch it goes into.
+    pub base: Option<String>,
+    pub draft: bool,
+    pub reviewers: Vec<String>,
+}
+
 /// Pushes one of the session's branches in `repo` (the one checked out when `branch` is `None`;
 /// in a worktree with no branch yet, `branch` is made) and opens its pull request on that repo,
-/// or finds the one already open. Its title is the branch's last commit, so each branch reads as
-/// its own change.
+/// or finds the one already open. Left to Core, its title is the branch's last commit, so each
+/// branch reads as its own change.
 pub async fn open_pr(
     mut session: Session,
     repo: Option<String>,
     branch: Option<String>,
-    draft: bool,
-    reviewers: &[String],
+    choice: PrChoice,
 ) -> laravel::Result<Session> {
     check(&session, Action::Files, BUSY)?;
     let repo = pick(&session, repo.as_deref())?
@@ -122,7 +132,8 @@ pub async fn open_pr(
     let message = session.title.clone();
     let on = to_machine(&session, Some(&repo));
     let owner = crate::github::github_repo(&repo.url).map(|(owner, _)| owner);
-    let github = crate::github::for_start(owner.as_deref()).await?;
+    let owners: Vec<String> = owner.into_iter().collect();
+    let github = crate::github::for_push(&session, &owners).await?;
     let reply = request(&session, PUSH_WITHIN, |req| Down::SessionPush {
         req,
         session_id,
@@ -143,20 +154,30 @@ pub async fn open_pr(
     // Saved before GitHub is asked, so a failed pull request still shows the pushed branch.
     let tag = Some(repo.name.clone());
     save_branches(&mut session, pushed.branches, (&tag, &pushed.branch), None).await?;
-    let title = Some(pushed.subject)
-        .filter(|subject| !subject.is_empty())
+    let title = (choice.title.into_iter().chain([pushed.subject]))
+        .find(|title| !title.trim().is_empty())
         .unwrap_or_else(|| session.title.clone());
-    let base = (repo.base != "HEAD").then_some(repo.base.as_str());
+    // The branch it grew from, as the machine found it: the agent may have cut its branch from
+    // another than the session started on, and a pull request against that one would hold both.
+    let grew_from = (session.branches.0.iter())
+        .find(|b| b.repo == tag && b.name == pushed.branch)
+        .and_then(|b| b.base.clone());
+    let base = (choice.base.as_deref())
+        .or(grew_from.as_deref())
+        .or((repo.base != "HEAD").then_some(repo.base.as_str()));
     let siblings: Vec<String> = (session.branches.0.iter())
         .filter(|b| b.repo.is_some() && b.repo.as_deref() != Some(repo.name.as_str()))
         .filter_map(|b| b.pr_url.clone())
         .collect();
-    let body = pr_body(
-        &session.prompt,
-        &pushed.commits,
-        &siblings,
-        pushed.template.as_deref(),
-    );
+    let body = match choice.body.filter(|body| !body.trim().is_empty()) {
+        Some(body) => body,
+        None => pr_body(
+            &session.prompt,
+            &pushed.commits,
+            &siblings,
+            pushed.template.as_deref(),
+        ),
+    };
     // Resolved before GitHub is asked, so an opened pull request is never reported as an error.
     let hub = laravel::resolve::<Hub>().await?;
     let pr = crate::github::open_pr(
@@ -164,8 +185,8 @@ pub async fn open_pr(
         &pushed.branch,
         base,
         (&title, &body),
-        draft,
-        reviewers,
+        choice.draft,
+        &choice.reviewers,
     )
     .await?;
     let known = (session.branches.0.iter()).any(|b| b.pr_url.as_ref() == Some(&pr));
@@ -263,7 +284,12 @@ pub async fn name_branch(
     db::transaction(async |_| {
         let mut fresh = session_updates::locked(&session.id).await?;
         let mut snapshot = Snapshot::of(&fresh);
-        snapshot.branches(branches.current, &branches.names, &branches.repos);
+        snapshot.branches(
+            branches.current,
+            &branches.names,
+            &branches.bases,
+            &branches.repos,
+        );
         session_updates::save(&mut fresh, snapshot).await?;
         session = fresh;
         Ok(())
@@ -287,10 +313,11 @@ async fn save_branches(
         if let Some(BranchesReply {
             current,
             names,
+            bases,
             repos,
         }) = &reported
         {
-            snapshot.branches(current.clone(), names, repos);
+            snapshot.branches(current.clone(), names, bases, repos);
         }
         let found = (snapshot.branches.iter_mut()).find(|b| &b.repo == repo && b.name == pushed);
         match found {
@@ -299,6 +326,8 @@ async fn save_branches(
                 repo: repo.clone(),
                 name: pushed.to_owned(),
                 pr_url: pr.clone(),
+                base: None,
+                checks: None,
             }),
         }
         session_updates::save(&mut fresh, snapshot).await?;
@@ -400,6 +429,10 @@ fn said(code: Option<ReplyError>) -> Option<&'static str> {
         }
         ReplyError::RepoRequired => REPO_REQUIRED,
         ReplyError::NoSuchRepo => NO_SUCH_REPO,
+        ReplyError::WorkflowRefused => {
+            "GitHub refused this push because it changes a workflow file, which Ainkrad's one-hour \
+             token may not do. Push that commit from your own computer."
+        }
         ReplyError::Other => return None,
     })
 }
@@ -416,11 +449,14 @@ mod pick_tests {
             url: String::new(),
             base: "main".into(),
             current: None,
+            start: None,
         };
         let branch = |repo: &str| SessionBranch {
             repo: Some(repo.into()),
             name: "b".into(),
             pr_url: None,
+            base: None,
+            checks: None,
         };
         let repos = [repo("api"), repo("web")];
         let one = super::only_branched(&repos, &[branch("web"), branch("web")]);

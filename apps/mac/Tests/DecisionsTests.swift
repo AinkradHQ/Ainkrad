@@ -17,10 +17,16 @@ extension DecisionFixtures {
         [
             Candidate(
                 id: "m1", label: "build-box",
-                scores: [.init(name: "free_slots", value: 3), .init(name: "ran_project", value: 1)]),
+                scores: [
+                    .init(name: "has_memory", value: 1), .init(name: "free_slots", value: 3),
+                    .init(name: "ran_project", value: 1),
+                ]),
             Candidate(
                 id: "m2", label: "studio-mac",
-                scores: [.init(name: "free_slots", value: 1), .init(name: "ran_project", value: 1)]),
+                scores: [
+                    .init(name: "has_memory", value: 0), .init(name: "free_slots", value: 1),
+                    .init(name: "ran_project", value: 1),
+                ]),
             Candidate(id: "m3", label: "lab-pi", rejected: "It is offline"),
         ]
     }
@@ -132,6 +138,7 @@ struct DecisionWordsTests: DecisionFixtures {
         #expect(DecisionWords.notes(made)[0] == "3 options, 1 ruled out")
         #expect(String(DecisionWords.line(made, subject: "Fix it").characters) == "Ran Fix it on build-box")
         #expect(DecisionWords.note(machines[0], kind: made.kind) == "3 free slots · ran this project")
+        #expect(DecisionWords.note(machines[1], kind: made.kind) == "short of memory · 1 free slot · ran this project")
         #expect(DecisionWords.note(accounts[1], kind: DecisionWords.account) == "Number 2 in your order")
         #expect(DecisionWords.note(machines[2], kind: made.kind) == "It is offline")
     }
@@ -211,6 +218,31 @@ struct DecisionWordsTests: DecisionFixtures {
             DecisionWords.notReady(kind("k", "t", level: .suggest, checked: 70, right: 66, atLeast: 87))
                 == "It can act once it is at least 95% right. Now: at least 87%.")
     }
+
+    @Test func whatIsMissingComesWithHowLongItTakesAtThePersonsPace() {
+        let machine = kind(DecisionWords.machine, "t", level: .suggest, checked: 6, right: 6, atLeast: 60)
+        // Seven checked in the last two weeks; one older, one of another kind and one unchecked don't count.
+        let recent = (1...7).map { decision("d\($0)", minutesAgo: Double($0) * 1440, right: true) }
+        let others = [
+            decision("old", minutesAgo: 20 * 1440, right: true),
+            decision("acct", kind: DecisionWords.account, right: false), decision("open", open: true),
+        ]
+        let pace = DecisionWords.pace(of: machine, in: recent + others, now: now)
+        #expect(pace == 0.5)
+        #expect(
+            DecisionWords.notReady(machine, pace: pace)
+                == "53 more checked decisions before it can act: about 4 months at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 4)
+                == "53 more checked decisions before it can act: about 2 weeks at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 10)
+                == "53 more checked decisions before it can act: about 6 days at your pace.")
+        #expect(
+            DecisionWords.notReady(machine, pace: 60)
+                == "53 more checked decisions before it can act: about a day at your pace.")
+        #expect(DecisionWords.notReady(machine) == "53 more checked decisions before it can act.")
+    }
 }
 
 @MainActor
@@ -237,6 +269,20 @@ struct DecisionsModelTests: DecisionFixtures {
         #expect(model.subject(of: model.waiting[0]) == "Fix the login redirect")
         // A held session's machine is only Ainkrad's pick, which a blind check hides.
         #expect(model.context(of: model.waiting[0]) == "Northwind Atlas · claude")
+    }
+
+    @Test func aSessionsOpenRequestIsAnsweredOnlyInItsSession() {
+        let request = decision("d1", kind: DecisionWords.permission, asked: .suggest, open: true)
+        #expect(DecisionWords.sessionToAnswerIn(request) == "s1")
+        // A spot check answers no request: the edit is made.
+        let spot = decision("d2", kind: DecisionWords.permission, asked: .spot, open: true)
+        #expect(DecisionWords.sessionToAnswerIn(spot) == nil)
+        #expect(DecisionWords.sessionToAnswerIn(decision("d3", asked: .suggest, open: true)) == nil)
+    }
+
+    @Test func aDecisionThatJustCameIntoViewTakesNoKeyForAMoment() {
+        #expect(!Settle.passed(since: now, now: now.addingTimeInterval(0.2)))
+        #expect(Settle.passed(since: now, now: now.addingTimeInterval(Settle.time)))
     }
 
     @Test func actingAsksFirstAndOnlyWithTheEvidence() {

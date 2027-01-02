@@ -40,6 +40,62 @@ struct ProjectPageTests {
         #expect(StaleBranch.all(ProjectFacts(repos: [web], fetchedAt: now), project: atlas(), now: now).isEmpty)
     }
 
+    @MainActor @Test func aBranchUsedAgainAfterItsMergeIsNotSaidToBeSafe() throws {
+        var api = repo("api", branches: [("main", 1, false), ("fix/a", 3, false)])
+        api.mergedPullRequests = [
+            .init(
+                number: 36, url: "https://github.com/o/api/pull/36", branch: "fix/a",
+                mergedAt: now.addingTimeInterval(-5 * 86_400))
+        ]
+        let facts = ProjectFacts(repos: [api], fetchedAt: now)
+        let item = try #require(BranchItem.all(facts, project: atlas(), stale: []).first)
+        #expect(item.merged == nil && !item.safe && !item.deletable)
+        #expect(BranchItem.loss([item]) == "1 is not merged: its commits may exist only there.")
+    }
+
+    @MainActor @Test func aBranchMayGoWhenItsWorkIsSafeOrItWentStaleAndTheWordsSayWhatIsLost() throws {
+        var api = repo(
+            "api",
+            branches: [
+                ("main", 1, false), ("fix/a", 3, false), ("empty", 4, false), ("wip", 5, false), ("spike", 63, false),
+                ("old", 70, false), ("busy", 80, true),
+            ])
+        api.mergedPullRequests = [
+            .init(number: 36, url: "https://github.com/o/api/pull/36", branch: "fix/a", mergedAt: now)
+        ]
+        for (name, ahead) in [("empty", 0), ("wip", 2), ("spike", 3)] {
+            api.branches[try #require(api.branches.firstIndex { $0.name == name })].ahead = ahead
+        }
+        let facts = ProjectFacts(repos: [api], fetchedAt: now)
+        let stale = StaleBranch.all(facts, project: atlas(), now: now, after: 30)
+        let items = BranchItem.all(facts, project: atlas(), stale: stale)
+        let item = { (name: String) in try #require(items.first { $0.name == name }) }
+        // Newest commit first, without the default branch.
+        #expect(items.map(\.name) == ["fix/a", "empty", "wip", "spike", "old", "busy"])
+        // Merged, or nothing of its own: safe. Stale: may go, but its commits are named. In use or in work: stays.
+        #expect(try item("fix/a").safe && item("fix/a").deletable && item("fix/a").merged == 36)
+        #expect(try item("empty").safe && item("empty").deletable)
+        #expect(try !item("wip").safe && !item("wip").deletable)
+        #expect(try !item("spike").safe && item("spike").deletable)
+        #expect(try !item("busy").deletable)
+        #expect(BranchItem.all(facts, project: atlas(), stale: stale, gone: ["api/spike"]).count == 5)
+
+        #expect(BranchItem.loss([try item("fix/a")]) == "It is merged. Nothing is lost.")
+        #expect(BranchItem.loss([try item("fix/a"), try item("empty")]) == "All 2 are merged. Nothing is lost.")
+        #expect(
+            BranchItem.loss([try item("fix/a"), try item("spike")], numbered: true)
+                == "1 is merged (#36): nothing is lost there. 1 is not merged: its commits exist only there.")
+        // GitHub didn't say how many commits only "old" has: nobody knows they are lost.
+        #expect(
+            BranchItem.loss([try item("spike"), try item("old")])
+                == "2 are not merged: their commits may exist only there.")
+        #expect(
+            BranchItem.names([try item("fix/a"), try item("spike"), try item("old")])
+                == "api: fix/a, spike (not merged, 3 commits), old (not merged)")
+        #expect(ProjectBranchesPage.deleteTitle(1) == "Delete 1 Branch…")
+        #expect(ProjectBranchesPage.deleteTitle(4) == "Delete 4 Branches…")
+    }
+
     // MARK: Pulse
 
     @Test func pulseListsWhatWantsALookEachOnce() {
@@ -60,7 +116,89 @@ struct ProjectPageTests {
             offerCleanup: true)
         #expect(health.items.map(\.id) == ["fetch:web", "ask:a", "pr:api#7", "stale", "failed:b"])
         #expect(health.headline == "5 things want a look")
-        #expect(health.repos.map(\.text) == ["0 commits this month · 2 open pull requests", "Can't fetch"])
+        #expect(health.repos.map(\.text) == ["2 open pull requests", "Can't fetch"])
+    }
+
+    /// GitHub counts a month's commits on the default branch only: work still on its branches is said as that, and a
+    /// repo where nothing happened has no line.
+    @Test func aRepoLineSaysWhereTheMonthsWorkIs() {
+        var merged = repo("api", branches: [("main", 0, false), ("feat/a", 1, false), ("old", 80, false)])
+        merged.commitsThisMonth = 12
+        let facts = ProjectFacts(
+            repos: [
+                merged, repo("import", branches: [("main", 80, false), ("chore/import", 0, false)], prs: [(1, 0)]),
+                repo("quiet", branches: [("main", 80, false)]),
+            ], fetchedAt: now)
+        let health = ProjectHealth(project: atlas(), sessions: [], facts: facts, now: now, calendar: utc)
+        #expect(
+            health.repos.map(\.text) == [
+                "12 commits this month · work on 1 branch", "Work on 1 branch this month · 1 open pull request",
+            ])
+        #expect(health.repos.map(\.repo) == ["api", "import"])
+        #expect(FactsSummary(facts, now: now).month == "12 commits this month · work on 2 branches")
+        #expect(FactsSummary(ProjectFacts(repos: [], fetchedAt: now), now: now).month == "0 commits this month")
+    }
+
+    /// Checks that failed, or still run after 45 minutes, on a pull request an AI Session opened want a look; ones that
+    /// pass, run, or never started are only said on the row.
+    @Test func checksThatFailedOrHangWantALook() {
+        func opened(_ id: String, _ state: Checks.StatePayload, minutesAgo: Double) -> Session {
+            var s = session(id, .waiting, hoursAgo: 1)
+            s.branches = [
+                .init(
+                    name: "fix/\(id)", prUrl: "https://github.com/example/api/pull/\(id.count)",
+                    checks: Checks(state: state, since: now.addingTimeInterval(-minutesAgo * 60)))
+            ]
+            return s
+        }
+        let sessions = [
+            opened("a", .failed, minutesAgo: 5), opened("bb", .running, minutesAgo: 90),
+            opened("ccc", .running, minutesAgo: 10), opened("dddd", .passed, minutesAgo: 5),
+            opened("eeeee", .none, minutesAgo: 5),
+        ]
+        let health = ProjectHealth(project: atlas(), sessions: sessions, facts: nil, now: now, calendar: utc)
+        #expect(health.items.map(\.id) == ["checks:a#1", "checks:bb#2"])
+        let words = sessions.compactMap { $0.checksLabel(now: now) }
+        #expect(
+            words == [
+                "Checks failed", "Checks have run for 1 h", "Checks are running", "Checks passed", "No checks ran",
+            ])
+        // Several pull requests: the one that wants a look is the one named.
+        var both = sessions[3]
+        both.branches = (sessions[3].branches ?? []) + (sessions[0].branches ?? [])
+        #expect(both.checksLabel(now: now) == "Checks failed on #1")
+        #expect(session("f", .waiting, hoursAgo: 1).checksLabel(now: now) == nil)
+    }
+
+    /// New AI Session's "starting from" picker: each repo's open pull requests, then its branches; never the default
+    /// branch, never a pull request's branch twice, and one a live AI Session is on can't be picked.
+    @MainActor @Test func aNewSessionCanStartOnABranchOrAPullRequest() {
+        let facts = ProjectFacts(
+            repos: [
+                repo(
+                    "api", branches: [("main", 0, false), ("feat/a", 1, false), ("busy", 2, true), ("pr/7", 3, false)],
+                    prs: [(7, 1)]),
+                repo("web", branches: [("main", 0, false), ("fix/b", 1, false)]),
+            ], fetchedAt: now)
+        let choices = StartChoice.all(facts, project: atlas())
+        #expect(choices.map(\.title) == ["#7 PR 7", "feat/a", "busy", "fix/b"])
+        #expect(choices.map(\.note) == ["pr/7 · api", "api", "An AI Session is on it", "web"])
+        #expect(choices.map(\.enabled) == [true, true, false, true])
+        #expect(choices[0].focus == StartFocus(repo: "api", branch: "pr/7", pr: 7))
+        #expect(StartChoice.all(nil, project: atlas()).isEmpty)
+
+        // The pick goes out as the session's focus, and only for a project that has that repo.
+        var draft = SessionDraft()
+        draft.start = choices[3].focus
+        #expect(draft.start(in: atlas()) == StartFocus(repo: "web", branch: "fix/b"))
+        var other = atlas()
+        other.repos = other.repos?.filter { $0.name == "api" }
+        #expect(draft.start(in: other) == nil)
+        let body = Operations.CreateSession.Input.Body.JsonPayload(projectId: "p1", agent: "claude", prompt: "Go")
+        #expect(body.starting(on: draft.start).focus == .init(repo: "web", branch: "fix/b", pr: nil))
+        #expect(body.starting(on: nil).focus == nil)
+        draft.sent([])
+        #expect(draft.start == nil)
     }
 
     @Test func aQuietProjectIsCalmAndCountsItsWeek() {

@@ -42,6 +42,8 @@ const PREVIEW: usize = 300;
 pub struct By {
     pub name: String,
     pub id: Option<String>,
+    /// The AI Session that saves, so History can open it.
+    pub session_id: Option<String>,
 }
 
 impl From<&Device> for By {
@@ -49,6 +51,7 @@ impl From<&Device> for By {
         Self {
             name: device.name.clone(),
             id: Some(device.id.clone()),
+            session_id: None,
         }
     }
 }
@@ -59,6 +62,7 @@ impl By {
         Self {
             name: "Core".into(),
             id: None,
+            session_id: None,
         }
     }
 }
@@ -155,10 +159,10 @@ async fn record(note: &Note, kind: &str, by: &By, before: &str) -> laravel::Resu
     let (added, removed) = ainkrad_lore::words_changed(before, &note.body);
     let (added, removed) = (i64::from(added), i64::from(removed));
     let at = laravel::now().timestamp();
-    let (n, name, id) = (note.version, &by.name, &by.id);
+    let (n, name, id, session) = (note.version, &by.name, &by.id, &by.session_id);
     db::query!(
-        "INSERT INTO note_versions (note_id, n, kind, title, body, device, device_id, words_added, words_removed, at)
-         VALUES ({note.id}, {n}, {kind}, {note.title}, {note.body}, {name}, {id}, {added}, {removed}, {at})"
+        "INSERT INTO note_versions (note_id, n, kind, title, body, device, device_id, session_id, words_added, words_removed, at)
+         VALUES ({note.id}, {n}, {kind}, {note.title}, {note.body}, {name}, {id}, {session}, {added}, {removed}, {at})"
     )
     .insert()
     .await?;

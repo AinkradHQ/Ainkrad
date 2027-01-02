@@ -127,6 +127,7 @@ pub async fn asked_for(agent: &str, id: &str, session: &str) {
         level: trust::level(&KIND).await,
         decider: "human",
         pick: own.chosen,
+        check: None,
         can_wait: false,
         facts: &facts,
         ranking: &ranking,

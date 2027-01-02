@@ -75,6 +75,9 @@ struct DecisionModelsTests: DecisionModelFixtures {
         #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 2) == false, "the first input ends it")
         #expect(IdleRule.change(autonomy(away: true, by: .idle), idle: 20 * 60) == nil, "still idle")
         #expect(IdleRule.change(autonomy(away: true, by: .you), idle: 2) == nil, "the person's own Away stays")
+        // Said back from another device while this Mac sat idle: Away waits for a key or pointer here.
+        #expect(IdleRule.change(autonomy(), idle: 20 * 60, sinceBack: 20) == nil)
+        #expect(IdleRule.change(autonomy(), idle: 15 * 60, sinceBack: 15 * 60 + 3) == true, "touched, then idle again")
     }
 
     @Test func comingBackSaysWhatHappenedMeanwhile() throws {
@@ -94,11 +97,17 @@ struct DecisionModelsTests: DecisionModelFixtures {
         // This Mac's clock behind Core's: still a summary, never a range built backwards.
         let behind = AwayStretch(since: stretch.since, until: stretch.since.addingTimeInterval(-90))
         #expect(
-            model.answered(during: behind) == 2 && AwayWords.back(behind, in: model).hasPrefix("Away for 1 minute."))
+            model.answered(during: behind) == 2
+                && AwayWords.back(behind, in: model)?.hasPrefix("Away for 1 minute.") == true)
         #expect(
             AwayWords.back(stretch, in: model)
-                == "Away for 12 minutes. Ainkrad answered 2 requests for you, and 1 waits. Each answer is in Recent, "
-                + "with its reason.")
+                == "Away for 12 minutes. Ainkrad answered 2 requests for you. 1 decision waits. Each answer is in "
+                + "Recent, with its reason.")
+        #expect(
+            AwayWords.waits((2, 1)) == "2 AI Sessions need you and 1 decision waits" && AwayWords.waits((0, 0)) == nil)
+        // Away again: the welcome leaves, and the notice says who turned it on.
+        model.took(autonomy(away: true, by: .idle), at: now)
+        #expect(model.back == nil && AwayWords.title(autonomy(away: true, by: .idle)).contains("after 15 min without"))
     }
 
     @Test func aTypesModelSaysWhatItDoesThere() throws {
@@ -149,6 +158,14 @@ struct DecisionModelsTests: DecisionModelFixtures {
             line(request("a", level: .act, asked: .spot, answer: "wait"))
                 == "Allowed an edit by Refactor the importer while you were away", "a check doesn’t undo it")
         #expect(line(request("a", answer: "wait")) == "You said no to a request of Refactor the importer")
+        // A command is named, and a request left to the person says where they answered.
+        var command = request("a", against: "You allowed `gh run view` commands 1 of 3 times", answer: "wait")
+        command.about = "gh run view 41 --log"
+        #expect(line(command) == "You said no to gh run view 41 --log in Refactor the importer")
+        #expect(DecisionWords.notes(command).last == "You said no in its session")
+        command.answer = nil
+        #expect(line(command) == "Left gh run view 41 --log in Refactor the importer for you")
+        #expect(DecisionWords.notes(command).last == "Not asked")
         // And a spot check of one still counts as answered while away.
         let away = modelsModel(decisions: [request("a", level: .act, asked: .spot, answer: "allow")])
         #expect(away.answered(during: AwayStretch(since: now.addingTimeInterval(-600), until: now)) == 1)
@@ -189,6 +206,57 @@ struct DecisionModelsTests: DecisionModelFixtures {
         #expect(!model.canCheck(decision("r", level: .suggest)), "nothing happened without the person")
         #expect(!model.canCheck(decision("r", level: .act, asked: .spot, answer: "m1")), "checked already")
         #expect(!model.canCheck(decision("r", level: .act, decider: "human")), "theirs")
+    }
+
+    @Test func testingANewModelAddsNothingUntilAddModel() async throws {
+        let saved =
+            #"{"id":"d9","name":"Quick Finch","shape":"state","address":"https://finch.example/v1","model":"finch-1","key_set":false}"#
+        let core = FakeCore([
+            "/deciders": [.json(200, saved)],
+            "/deciders/d9/test": [.json(200, #"{"ok":false,"ms":5000,"failed":"It didn’t answer in time."}"#)],
+            "/deciders/d9": [.json(204, "")],
+        ])
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        let stores = CoreStores()
+        let model = DecisionsModel(stores: stores) { connection }
+        var draft = ModelDraft()
+        (draft.name, draft.address, draft.version) = ("Quick Finch", "https://finch.example/v1", "finch-1")
+        model.editing = draft
+        model.saveModel(test: true)
+        #expect(model.testing, "the button says Testing…")
+        try await until { model.editing?.test != nil }
+        // Core had to hold it to ask it, but the sheet still adds it.
+        #expect(model.editing?.adds == true)
+        try await until { !model.asking }
+        #expect(!model.testing)
+        // A field changed: the answer was about what the fields said before.
+        model.editing?.version = "finch-2"
+        #expect(model.editing?.test == nil)
+        model.cancelModel()
+        try await until { stores.decisionModels.records.isEmpty }
+        #expect(model.editing == nil)
+        // A model of the catalog is changed, and Cancel leaves it there.
+        stores.decisionModels.load(catalog)
+        model.editing = ModelDraft(catalog[0])
+        #expect(model.editing?.adds == false)
+        model.cancelModel()
+        #expect(stores.decisionModels.records.count == 2)
+    }
+
+    @Test func cancelWhileANewModelIsBeingSavedKeepsTheSheet() {
+        let model = DecisionsModel(stores: CoreStores()) { nil }
+        var draft = ModelDraft()
+        (draft.name, draft.address, draft.version) = ("Quick Finch", "https://finch.example/v1", "finch-1")
+        model.editing = draft
+        model.saveModel(test: true)
+        model.cancelModel()
+        #expect(model.editing != nil, "closed now, the saved try would stay in the catalog")
+    }
+
+    private func until(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<300 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
     }
 
     @Test func autoAtTheStartWinsOverASavedModel() {

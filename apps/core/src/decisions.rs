@@ -101,6 +101,9 @@ pub struct Made<'a, F> {
     pub decider: &'a str,
     /// What the kind's own rules pick: the ranking's choice, unless the person asked for theirs.
     pub pick: Option<String>,
+    /// Checked as it is made, and how: the person's own choice already says whether the pick
+    /// was right. `None`: only their answer can.
+    pub check: Option<bool>,
     /// What it is for hasn't begun and can wait for the person's answer.
     pub can_wait: bool,
     /// What the kind's rules were given, enough to decide again.
@@ -122,7 +125,7 @@ impl<F> Made<'_, F> {
         match self.level {
             Level::Watch => None,
             Level::Suggest if !self.can_wait => None,
-            Level::Suggest if self.kind.shown => Some(Ask::Suggest),
+            Level::Suggest if self.kind.shown || self.tied() => Some(Ask::Suggest),
             Level::Suggest if Lottery::odds(1, trust::BLIND_IN).draw() => Some(Ask::Blind),
             Level::Suggest => Some(Ask::Suggest),
             Level::Act => Lottery::odds(1, trust::SPOT_IN).draw().then_some(Ask::Spot),
@@ -175,12 +178,28 @@ pub async fn try_record<F: Serialize>(made: Made<'_, F>) -> laravel::Result<bool
             agrees,
             asked,
             open: asked.is_some(),
+            correct: made.check,
         })
         .await?;
         event_log::append("decision.made", &decision.id, decision.to_api()).await
     })
     .await?;
     Ok(asked.is_some_and(Ask::holds))
+}
+
+impl<F> Made<'_, F> {
+    /// Another usable option scores exactly as the chosen one: the pick between them is a coin
+    /// toss, so hiding it would check nothing about the kind. Options that aren't scored (allow
+    /// or deny) are never a tie.
+    fn tied(&self) -> bool {
+        let usable = || (self.ranking.candidates.iter()).filter(|option| option.rejected.is_none());
+        usable()
+            .find(|option| Some(&option.id) == self.ranking.chosen.as_ref())
+            .is_some_and(|chosen| {
+                !chosen.scores.is_empty()
+                    && usable().any(|other| other.id != chosen.id && other.scores == chosen.scores)
+            })
+    }
 }
 
 /// Records the person's answer to an open decision. One they were shown the pick for is

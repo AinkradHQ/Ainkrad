@@ -157,6 +157,13 @@ pub async fn destroy(mut terminal: Terminal) -> laravel::Result<Response> {
     Ok(axum::Json(terminals::show(&terminal).await?).into_response())
 }
 
+/// `POST /api/terminals/{terminal}/end-if-idle`: ends it only when its shell is idle now; the
+/// state answered says which happened.
+pub async fn end_if_idle(mut terminal: Terminal) -> laravel::Result<Json<api::Terminal>> {
+    terminals::end_if_idle(&mut terminal).await?;
+    Ok(Json(terminals::show(&terminal).await?))
+}
+
 /// `POST /api/terminals/{terminal}/signal`.
 pub async fn signal(
     terminal: Terminal,

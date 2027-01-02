@@ -74,14 +74,24 @@ struct HostQuickView: View {
                 .buttonStyle(CoreButtonStyle(.prominent, size: .medium, busy: model.connecting.contains(host.id)))
                 .environment(\.coreKeycap, HostKey.connect.keys)
                 .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
-                Button {
-                    model.openPage(host.id)
-                } label: {
-                    fill(Text("Open Page"))
+                if model.connecting.contains(host.id) {
+                    Button {
+                        model.cancelConnect(host.id)
+                    } label: {
+                        fill(Text("Cancel"))
+                    }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
+                    .help("Stop connecting to \(host.name)")
+                } else {
+                    Button {
+                        model.openPage(host.id)
+                    } label: {
+                        fill(Text("Open Page"))
+                    }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
+                    .environment(\.coreKeycap, HostKey.openPage.keys)
+                    .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
                 }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .medium))
-                .environment(\.coreKeycap, HostKey.openPage.keys)
-                .help("The full host page: access, forwards, projects, notes and more" + HostKey.openPage.help)
             }
             GridRow {
                 Button {

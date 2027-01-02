@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use ainkrad_protocol::ids::TerminalId;
+use ainkrad_protocol::link::Down;
 use portable_pty::{CommandBuilder, PtySize};
 
 use super::{Inner, Terminals};
@@ -61,5 +63,16 @@ pub(super) fn size(cols: u16, rows: u16) -> PtySize {
         cols,
         pixel_width: 0,
         pixel_height: 0,
+    }
+}
+
+/// The terminal a frame is for.
+pub(super) fn target(frame: &Down) -> Option<&TerminalId> {
+    match frame {
+        Down::TermInput(input) => Some(&input.term_id),
+        Down::TermResize(resize) => Some(&resize.term_id),
+        Down::TermSignal { term_id, .. } | Down::TermClose { term_id } => Some(term_id),
+        Down::TermAttach(attach) => Some(&attach.term_id),
+        _ => None,
     }
 }

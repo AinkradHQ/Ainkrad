@@ -6,35 +6,9 @@ import Foundation
 /// Projects mockup): the live lines are the latest two sessions, those that need you first; a project quiet for two days
 /// says when it last worked instead; the strip under the card counts only what the live lines don't already say.
 struct ProjectPulse: Equatable {
-    /// One session on the card's picture: its state as a word, its title, and when.
+    /// One session on the card's picture: where it stands, its title, and when.
     struct Line: Equatable {
-        enum Kind: Equatable {
-            case needsYou, working, ready, interrupted, stopped, done
-
-            var word: String {
-                switch self {
-                case .needsYou: "Needs you"
-                case .working: "Working"
-                case .ready: "Ready"
-                case .interrupted: "Interrupted"
-                case .stopped: "Stopped"
-                case .done: "Done"
-                }
-            }
-
-            init(_ state: Components.Schemas.SessionState) {
-                switch state {
-                case .asking: self = .needsYou
-                case .starting, .working: self = .working
-                case .waiting: self = .ready
-                case .interrupted: self = .interrupted
-                case .failed: self = .stopped
-                case .ended: self = .done
-                }
-            }
-        }
-
-        let kind: Kind
+        let kind: SessionPhase
         let sessionID: String
         let title: String
         let at: Date
@@ -53,7 +27,6 @@ struct ProjectPulse: Equatable {
         case needsYou(Int, more: Bool)
         case working(Int, more: Bool)
         case ready(Int, more: Bool)
-        case stopped(Int, more: Bool)
         case doneThisWeek(Int)
         case openPullRequests(Int)
         case cantFetch(repo: String)
@@ -82,7 +55,7 @@ struct ProjectPulse: Equatable {
         if newest == nil {
             quiet = .new
             lines = []
-        } else if let newest, !newest.needsYou, !newest.state.isRunning,
+        } else if let newest, !newest.needsYou, newest.phase != .working,
             now.timeIntervalSince(newest.updatedAt) > Self.quietAfter
         {
             quiet = .lastWork(newest.updatedAt, newest.title)
@@ -90,25 +63,21 @@ struct ProjectPulse: Equatable {
             picked = [newest]
         } else {
             quiet = nil
-            lines = picked.map { Line(kind: Line.Kind($0.state), sessionID: $0.id, title: $0.title, at: $0.updatedAt) }
+            lines = picked.map { Line(kind: $0.phase, sessionID: $0.id, title: $0.title, at: $0.updatedAt) }
         }
         let shown = Set(picked.map(\.id))
         let rest = sessions.filter { !shown.contains($0.id) }
-        func count(_ kinds: [Line.Kind]) -> (Int, Bool) {
-            let n = rest.count { kinds.contains(Line.Kind($0.state)) }
-            let more = picked.contains { kinds.contains(Line.Kind($0.state)) }
-            return (n, more)
+        func count(_ phases: [SessionPhase]) -> (Int, Bool) {
+            (rest.count { phases.contains($0.phase) }, picked.contains { phases.contains($0.phase) })
         }
         var parts: [Part] = []
-        let need = count([.needsYou])
+        let need = count([.asks, .blocked, .failed])
         if need.0 > 0 { parts.append(.needsYou(need.0, more: need.1)) }
         let working = count([.working])
         if working.0 > 0 { parts.append(.working(working.0, more: working.1)) }
-        let stopped = count([.stopped, .interrupted])
-        if stopped.0 > 0 { parts.append(.stopped(stopped.0, more: stopped.1)) }
         let ready = count([.ready])
         if ready.0 > 0 { parts.append(.ready(ready.0, more: ready.1)) }
-        let done = rest.count { $0.state == .ended && now.timeIntervalSince($0.updatedAt) < Self.week }
+        let done = rest.count { $0.phase == .done && now.timeIntervalSince($0.updatedAt) < Self.week }
         if done > 0 { parts.append(.doneThisWeek(done)) }
         if let facts {
             if facts.openPullRequests > 0 { parts.append(.openPullRequests(facts.openPullRequests)) }
@@ -124,7 +93,7 @@ extension ProjectPulse {
         switch quiet {
         case .new: "No AI Sessions yet"
         case .lastWork(_, let title): "Last work: \(title)"
-        case nil: lines.map { "\($0.kind.word): \($0.title)" }.joined(separator: ", ")
+        case nil: lines.map { "\($0.kind.label): \($0.title)" }.joined(separator: ", ")
         }
     }
 }
@@ -137,7 +106,6 @@ extension ProjectPulse.Part {
         case .needsYou(let c, let more): return "\(n(c, more)) need\(c == 1 ? "s" : "") you"
         case .working(let c, let more): return "\(n(c, more)) working"
         case .ready(let c, let more): return "\(n(c, more)) ready"
-        case .stopped(let c, let more): return "\(n(c, more)) stopped"
         case .doneThisWeek(let c): return "\(c) done this week"
         case .openPullRequests(let c): return c == 1 ? "1 open pull request" : "\(c) open pull requests"
         case .cantFetch(let repo): return "\(repo) can't fetch"
@@ -152,10 +120,17 @@ struct FactsSummary: Equatable {
     let languages: [LanguageShare]
     let weekly: [Int]
     let commitsThisMonth: Int
+    /// Branches with a commit this month, besides each repo's default one.
+    let branchesThisMonth: Int
     let openPullRequests: Int
     let cantFetch: [String]
 
-    init(_ facts: Components.Schemas.ProjectFacts) {
+    /// The month under the card's sparkline: its commits, or the branches the work is still on.
+    var month: String {
+        MonthWords.work(commits: commitsThisMonth, branches: branchesThisMonth) ?? MonthWords.commits(0)
+    }
+
+    init(_ facts: Components.Schemas.ProjectFacts, now: Date = .now) {
         let ok = facts.repos.filter { $0.fetchState == .ok }
         var shares: [String: Double] = [:]
         for repo in ok {
@@ -171,6 +146,7 @@ struct FactsSummary: Equatable {
             }
         }
         commitsThisMonth = ok.reduce(0) { $0 + $1.commitsThisMonth }
+        branchesThisMonth = ok.reduce(0) { $0 + $1.branchesWorkedOn(now: now) }
         openPullRequests = ok.reduce(0) { $0 + $1.openPullRequests.count }
         cantFetch = facts.repos.filter { $0.fetchState == .cantFetch }.map(\.repo)
     }

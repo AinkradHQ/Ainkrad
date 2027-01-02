@@ -5,8 +5,8 @@
 //! the repo's `fetch_state`, never an error of the whole answer.
 
 use ainkrad_protocol::api::{
-    FetchState, Language, LastCommit, MergedPullRequest, OpenPullRequest, ProjectFacts, RepoBranch,
-    RepoFacts,
+    Checks, ChecksState, FetchState, Language, LastCommit, MergedPullRequest, OpenPullRequest,
+    ProjectFacts, RepoBranch, RepoFacts,
 };
 use laravel::cache;
 use laravel::http::client;
@@ -18,6 +18,8 @@ use serde_json::json;
 use crate::github::{self, API};
 use crate::models::{Project, ProjectRepo};
 use crate::project_branches;
+
+mod ahead;
 
 /// How long a repo's facts are reused.
 const FRESH: i64 = 10;
@@ -36,12 +38,15 @@ const GITHUB_DOWN: &str = "GitHub didn't answer. Try again later.";
 const QUERY: &str = r#"query($owner: String!, $name: String!, $since: GitTimestamp!) {
   repository(owner: $owner, name: $name) {
     languages(first: 20, orderBy: {field: SIZE, direction: DESC}) { edges { size node { name } } }
-    defaultBranchRef { target { ... on Commit {
+    defaultBranchRef { name target { ... on Commit {
       latest: history(first: 1) { nodes { oid messageHeadline committedDate } }
       month: history(since: $since) { totalCount }
     } } }
     pullRequests(states: OPEN, first: 100, orderBy: {field: CREATED_AT, direction: DESC}) {
-      nodes { number title url headRefName isDraft createdAt author { login } }
+      nodes {
+        number title url headRefName baseRefName isDraft isCrossRepository createdAt author { login }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
+      }
     }
     merged: pullRequests(states: MERGED, last: 30) { nodes { number url headRefName mergedAt } }
     refs(refPrefix: "refs/heads/", first: 100, orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
@@ -79,12 +84,25 @@ pub fn cache_key(owner: &str, name: &str) -> String {
     )
 }
 
+/// The open pull requests of the repo at `url`, with their checks; `None` when GitHub can't be
+/// asked (not a GitHub repo, no login, an outage). Shares the facts' cache, so following a
+/// session's pull request costs GitHub nothing more than the project page does.
+pub async fn open_pulls(url: &str, refresh: bool) -> laravel::Result<Option<Vec<OpenPullRequest>>> {
+    let facts = facts_at(url, "", refresh).await?;
+    Ok((facts.fetch_state == FetchState::Ok).then_some(facts.open_pull_requests))
+}
+
 async fn repo_facts(repo: &ProjectRepo, refresh: bool) -> laravel::Result<RepoFacts> {
-    let Some((owner, name)) = github::github_repo(&repo.repo_url) else {
-        return Ok(cant_fetch(&repo.name, NOT_GITHUB));
+    facts_at(&repo.repo_url, &repo.name, refresh).await
+}
+
+/// The facts of the repo at `url`, named `label` in its project.
+async fn facts_at(url: &str, label: &str, refresh: bool) -> laravel::Result<RepoFacts> {
+    let Some((owner, name)) = github::github_repo(url) else {
+        return Ok(cant_fetch(label, NOT_GITHUB));
     };
     let Some(token) = github::connections::token_for(Some(&owner)).await else {
-        return Ok(cant_fetch(&repo.name, NO_LOGIN));
+        return Ok(cant_fetch(label, NO_LOGIN));
     };
     let key = cache_key(&owner, &name);
     let refetch = refresh && cache::add(&format!("{key}:refreshed"), true, 1.minute()).await?;
@@ -105,7 +123,7 @@ async fn repo_facts(repo: &ProjectRepo, refresh: bool) -> laravel::Result<RepoFa
             facts
         }
     };
-    facts.repo = repo.name.clone();
+    facts.repo = label.to_owned();
     Ok(facts)
 }
 
@@ -124,6 +142,7 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             share: edge.size as f64 / total as f64,
         })
         .collect();
+    let default_branch = (repository.default_branch_ref.as_ref()).map(|r| r.name.clone());
     let history = repository.default_branch_ref.map(|r| r.target);
     let last_commit = (history.as_ref())
         .and_then(|h| h.latest.as_ref()?.nodes.first())
@@ -133,7 +152,7 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             at: commit.committed_date,
         });
     let commits_this_month = history.and_then(|h| h.month).map_or(0, |m| m.total_count);
-    let open_pull_requests = (repository.pull_requests.nodes.into_iter())
+    let open_pull_requests: Vec<OpenPullRequest> = (repository.pull_requests.nodes.into_iter())
         .map(|pr| OpenPullRequest {
             number: pr.number,
             title: pr.title,
@@ -142,6 +161,23 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
             author: pr.author.map(|a| a.login),
             created_at: pr.created_at,
             draft: pr.is_draft,
+            base: pr.base_ref_name,
+            from_fork: pr.is_cross_repository,
+            checks: pr.commits.nodes.into_iter().next().map(|last| Checks {
+                state: match last
+                    .commit
+                    .status_check_rollup
+                    .as_ref()
+                    .map(|r| r.state.as_str())
+                {
+                    None => ChecksState::None,
+                    Some("SUCCESS") => ChecksState::Passed,
+                    Some("FAILURE" | "ERROR") => ChecksState::Failed,
+                    // PENDING, EXPECTED, and any state GitHub adds later: not over yet.
+                    Some(_) => ChecksState::Running,
+                },
+                since: last.commit.committed_date,
+            }),
         })
         .collect();
     let mut merged_pull_requests: Vec<MergedPullRequest> = (repository.merged.nodes.into_iter())
@@ -153,13 +189,26 @@ async fn fetch(owner: &str, name: &str, token: &str) -> RepoFacts {
         })
         .collect();
     merged_pull_requests.sort_by_key(|pr| std::cmp::Reverse(pr.merged_at));
-    let branches = (repository.refs.nodes.into_iter())
+    let mut branches: Vec<RepoBranch> = (repository.refs.nodes.into_iter())
         .map(|head| RepoBranch {
             name: head.name,
             last_commit_at: head.target.and_then(|t| t.committed_date),
             in_session: false,
+            ahead: None,
         })
         .collect();
+    // A branch nobody asked to merge: whether its commits are anywhere else is only known by asking.
+    if let Some(base) = default_branch.filter(|base| !base.is_empty()) {
+        let loose: Vec<&str> = (branches.iter().map(|b| b.name.as_str()))
+            .filter(|b| *b != base)
+            .filter(|b| !open_pull_requests.iter().any(|pr| pr.branch == *b))
+            .filter(|b| !merged_pull_requests.iter().any(|pr| pr.branch == *b))
+            .collect();
+        let only = ahead::of(owner, name, token, &base, &loose).await;
+        for branch in &mut branches {
+            branch.ahead = only.get(&branch.name).copied();
+        }
+    }
     RepoFacts {
         repo: String::new(),
         fetch_state: FetchState::Ok,
@@ -330,6 +379,9 @@ struct Nodes<T> {
 
 #[derive(Deserialize)]
 struct Head<T> {
+    /// The branch's name; GitHub always sends it.
+    #[serde(default)]
+    name: String,
     target: T,
 }
 
@@ -361,9 +413,30 @@ struct Pull {
     title: String,
     url: String,
     head_ref_name: String,
+    base_ref_name: String,
     is_draft: bool,
+    is_cross_repository: bool,
     created_at: Timestamp,
     author: Option<Login>,
+    commits: Nodes<PullCommit>,
+}
+
+#[derive(Deserialize)]
+struct PullCommit {
+    commit: Checked,
+}
+
+/// A pull request's last commit: when it was made and what its checks say, if any started.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Checked {
+    committed_date: Timestamp,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+struct Rollup {
+    state: String,
 }
 
 #[derive(Deserialize)]

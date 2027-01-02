@@ -284,7 +284,8 @@ public final class CoreStores {
             case "note.trashed", "note.restored": [.notes, .trashedNotes]
             case "note.deleted": [.trashedNotes]
             case _ where kind.hasPrefix("note_folder."): [.noteFolders]
-            case "memory.changed": [.memories]
+            // A use changes the counts of several memories at once, and carries none of them.
+            case "memory.changed", "memory.used": [.memories]
             case "suggestion.changed": [.suggestions]
             case "deciders.changed": [.decisionModels]
             default: []

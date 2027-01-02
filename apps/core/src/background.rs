@@ -1,6 +1,6 @@
 //! Core's own periodic work, started with the server (`app::serving`): the terminal sweep and the
-//! daily backup's and the daily update's checks each tick (a minute), and pruning (events, the
-//! decision record) and the Brain record's catch-up every hour.
+//! daily backup's and the daily update's checks each tick (a minute), the sessions' pull requests
+//! every five, and pruning (events, the decision record) and the Brain record's catch-up every hour.
 //!
 //! It lives here rather than in the framework's schedule (`console/mod.rs`) because scheduled
 //! tasks only run under `schedule:work` or `schedule:run`, and nothing starts those beside
@@ -9,6 +9,9 @@
 //! scheduler.
 
 use std::time::Duration;
+
+/// The sessions' pull requests are read again every this many ticks.
+const PULLS_EVERY: u64 = 5;
 
 /// Runs the periodic work every `every` for as long as Core runs.
 pub fn start(every: Duration) {
@@ -39,6 +42,14 @@ pub fn start(every: Duration) {
                 laravel::task::spawn(async {
                     if let Err(error) = crate::brain::record::catch_up().await {
                         tracing::error!(%error, "catching the record up failed");
+                    }
+                });
+            }
+            // Apart from the tick: it asks GitHub, which may be slow.
+            if n.is_multiple_of(PULLS_EVERY) {
+                laravel::task::spawn(async {
+                    if let Err(error) = crate::session_pulls::tick().await {
+                        tracing::error!(%error, "following the sessions' pull requests failed");
                     }
                 });
             }

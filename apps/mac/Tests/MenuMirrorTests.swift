@@ -18,7 +18,9 @@ struct MenuMirrorTests {
         let lore = LoreModel(source: FakeLoreSource(), defaults: scratch.defaults, pending: .memory)
         let decisions = DecisionsModel(stores: stores) { nil }
         let mirror = MenuMirror(
-            shell: shell, windows: .over(shell, terminals), hosts: hosts, lore: lore, decisions: decisions)
+            shell: shell, windows: .over(shell, terminals), hosts: hosts, lore: lore, decisions: decisions,
+            projects: ProjectsModel(stores: stores, defaults: scratch.defaults) { nil },
+            brain: BrainModel(stores: stores) { nil })
         var published = 0
         let watch = mirror.objectWillChange.sink { published += 1 }
         defer { watch.cancel() }
@@ -38,5 +40,32 @@ struct MenuMirrorTests {
         shell.go(.machines)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(published == before + 1, "Projects to Machines changes no menu: nothing published")
+    }
+
+    /// The session menu's costly part comes at once for another session, and a little later for what changes in it.
+    @Test func theSessionMenusDetailFollows() async {
+        let scratch = Scratch()
+        let stores = CoreStores()
+        var session = Session(
+            id: "s1", projectId: "p1", runnerId: "m1", agent: "claude", title: "Fix the login", state: .ended,
+            branch: nil, branches: [], mode: nil, pendingAsk: nil, usage: .init(input: 0, output: 0, costUsd: nil),
+            error: nil, archived: false, createdAt: .now, updatedAt: .now)
+        stores.sessions.upsert(session)
+        let shell = ShellModel(defaults: scratch.defaults)
+        let terminals = TerminalsModel(stores: stores, defaults: scratch.defaults) { nil }
+        let windows = AppWindows.over(shell, terminals)
+        let mirror = MenuMirror(
+            shell: shell, windows: windows,
+            hosts: HostsModel(stores: stores, source: FakeHostsSource(hosts: []), defaults: scratch.defaults),
+            lore: LoreModel(source: FakeLoreSource(), defaults: scratch.defaults, pending: .memory),
+            decisions: DecisionsModel(stores: stores) { nil },
+            projects: ProjectsModel(stores: stores, defaults: scratch.defaults) { nil },
+            brain: BrainModel(stores: stores) { nil })
+        shell.go(.sessions)
+        windows.frontSessions.selection = "s1"
+        #expect(await until { mirror.sessionDetail.actions.contains { $0.title == "Archive" } })
+        session.archived = true
+        stores.sessions.upsert(session)
+        #expect(await until { mirror.sessionDetail.actions.contains { $0.title == "Unarchive" } })
     }
 }

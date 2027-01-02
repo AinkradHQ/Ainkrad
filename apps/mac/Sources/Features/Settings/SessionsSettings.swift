@@ -27,6 +27,7 @@ struct SessionsSettings: View {
             }
             composer
             permissions
+            AlwaysAllowedSection(model: model.rules, stores: model.stores, index: 3)
             usage
             opening
         }
@@ -73,7 +74,7 @@ struct SessionsSettings: View {
     }
 
     private var usage: some View {
-        GlassSection("Usage", sub: "Tokens and cost on each AI Session", symbol: "chart.bar", hue: .accent, index: 3) {
+        GlassSection("Usage", sub: "Tokens and cost on each AI Session", symbol: "chart.bar", hue: .accent, index: 4) {
             CorePreviewSplit {
                 SwitchLine(title: "Show tokens and cost", sub: "On each session and in its details", isOn: $showUsage)
             } preview: {
@@ -85,11 +86,11 @@ struct SessionsSettings: View {
     private var opening: some View {
         GlassSection(
             "Opening an AI Session", sub: "How much is around a conversation when it opens",
-            symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 4
+            symbol: "arrow.up.left.and.arrow.down.right", hue: .accent, index: 5
         ) {
             SwitchLine(
                 title: "Start AI Sessions in Focus",
-                sub: "Only the conversation, the list hidden. ⇧⌘F or ⌃⌘S shows it.",
+                sub: "The list hidden when it has the screen to itself. ⇧⌘F or ⌃⌘S shows it.",
                 isOn: $startInFocus)
         }
     }
@@ -288,8 +289,8 @@ private struct SessionDefaults: View {
                 CoreSettingLine(
                     // The usual row: a machine's check has no login of its own, so agents rarely report modes.
                     "Mode",
-                    sub: "Manual asks before each edit. Plan thinks first. Reading and searching never ask. Picking "
-                        + "a mode in an AI Session makes it the default too, except Bypass."
+                    sub: "Manual asks before each edit. Plan thinks first. Reading and searching never ask. New AI "
+                        + "Sessions start in it; a mode picked inside one stays in that session."
                 ) {
                     CoreSegmented(
                         "Mode", segments: ModeChoice.allCases.map { CoreSegment($0, $0.title) }, selection: $mode,
@@ -299,8 +300,8 @@ private struct SessionDefaults: View {
                 // The same words as the composer's mode menu, and what changed: looking around never asks now.
                 CoreSettingLine(
                     "Mode",
-                    sub: "How much it may do before it asks. Reading and searching never ask. Picking a mode "
-                        + "in an AI Session makes it the default too, except Bypass."
+                    sub: "How much it may do before it asks. Reading and searching never ask. New AI Sessions "
+                        + "start in it; a mode picked inside one stays in that session."
                 ) {
                     CoreSelect(
                         nil, selection: offered($ownMode, in: reported.modes),

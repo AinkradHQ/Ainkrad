@@ -117,6 +117,38 @@ pub struct OpenPullRequest {
     pub created_at: Timestamp,
     /// It is a draft.
     pub draft: bool,
+    /// The branch it goes into. Empty in a copy kept before Core read it.
+    #[serde(default)]
+    pub base: String,
+    /// Its branch lives in a fork, not in this repo.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_fork: bool,
+    /// What the checks say about its last commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Checks>,
+}
+
+/// What GitHub's checks (CI) say about a pull request's last commit, as Core last read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checks {
+    /// Where they stand.
+    pub state: ChecksState,
+    /// When that commit was made: how long they have run, or how long none has started.
+    pub since: Timestamp,
+}
+
+/// Where a commit's checks stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksState {
+    /// No check has started for it.
+    None,
+    /// Some are still running or waiting.
+    Running,
+    /// One failed.
+    Failed,
+    /// All passed.
+    Passed,
 }
 
 /// A branch of a repo.
@@ -130,6 +162,10 @@ pub struct RepoBranch {
     /// A live AI Session of the project has it, so it can't be deleted.
     #[serde(default)]
     pub in_session: bool,
+    /// The commits that exist only on it, not on the repo's default branch: what deleting it would
+    /// lose. Absent for a branch with a pull request, open or merged, and when GitHub didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahead: Option<u32>,
 }
 
 /// `GET /api/projects/{id}/timeline`: a page of what the project's sessions did, oldest first.

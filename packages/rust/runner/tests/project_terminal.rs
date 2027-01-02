@@ -168,7 +168,7 @@ fn a_checkout_still_opens_once_its_branch_is_gone_from_the_remote() {
 }
 
 #[test]
-fn an_empty_repo_says_to_push_a_first_commit() {
+fn an_empty_repo_says_to_create_a_first_commit() {
     let root = tempfile::tempdir().unwrap();
     let bare = root.path().join("empty.git");
     git(
@@ -191,6 +191,6 @@ fn an_empty_repo_says_to_push_a_first_commit() {
             .prepare_project("terminals/prj_1/empty", url, base, "trm_1", stall)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("push a first commit"), "{base}: {error}");
+        assert!(error.contains("has no commits yet"), "{base}: {error}");
     }
 }

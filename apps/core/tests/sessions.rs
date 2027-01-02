@@ -58,6 +58,8 @@ async fn linked(core: &str, token: &str) -> Socket {
         sessions: vec![],
         slots: None,
         memory_mb: None,
+        tools: None,
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,
@@ -255,6 +257,8 @@ async fn core_picks_a_machine_that_fits(app: Application) {
         json!({ "project_id": "prj_nope", "agent": "claude", "prompt": "Hi" }),
         json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "runner_id": app_id }),
         json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "branch": "a..b" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "branch": "a$(id)" }),
+        json!({ "project_id": project, "agent": "claude", "prompt": "Hi", "focus": { "repo": "demo", "branch": "a;b" } }),
     ] {
         app.post("/api/sessions")
             .token(&token)
@@ -555,6 +559,7 @@ async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Appli
         needs_login,
         modes: vec![],
         models: vec![],
+        asks: None,
     };
     let hello = Up::Hello {
         version: "1".into(),
@@ -566,6 +571,8 @@ async fn an_agent_that_needs_an_account_starts_only_with_one_of_cores(app: Appli
         sessions: vec![],
         slots: None,
         memory_mb: None,
+        tools: None,
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,

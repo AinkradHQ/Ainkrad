@@ -61,10 +61,13 @@ fn hello() -> Up {
             needs_login: false,
             modes: vec![],
             models: vec![],
+            asks: None,
         }],
         sessions: vec![],
         slots: Some(3),
         memory_mb: None,
+        tools: Some(vec!["git".into()]),
+        renews_github: None,
         terminals: vec![],
         api: None,
         update: None,
@@ -101,7 +104,7 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
         fingerprint: None,
     };
     let (down, mut from_core) = mpsc::channel(8);
-    let (_to_core, up) = mpsc::channel(8);
+    let (to_core, up) = mpsc::channel(8);
     let machine =
         laravel::task::spawn(async move { link::run(&credentials, hello, down, up, FAST).await });
 
@@ -127,9 +130,30 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
             "version": "9.9.9",
             "platform": "linux-arm64",
             "slots": 3,
+            "tools": ["git"],
             "agents": [{ "id": "claude", "name": "Claude Code", "ready": true }],
         }]));
     wait_for_event(&app, &app_token, "runner.online", &runner_id).await;
+
+    // A heartbeat saying the machine is short of memory shows on it.
+    let short = Up::Pong {
+        free_memory_mb: Some(512),
+        low_memory: Some(true),
+    };
+    to_core.send(short).await.unwrap();
+    let mut machine_now = json!(null);
+    for _ in 0..100 {
+        machine_now = app.get("/api/runners").token(&app_token).await.json()[0].clone();
+        // Its figure, not the flag: this computer may be short of memory itself when it joins.
+        if machine_now["free_memory_mb"] == 512 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        (&machine_now["low_memory"], &machine_now["free_memory_mb"]),
+        (&json!(true), &json!(512))
+    );
 
     // Revoking ends the live link; the machine's reconnect is refused, so it stops for good.
     app.delete(format!("/api/devices/{runner_id}"))
@@ -190,6 +214,7 @@ async fn an_agent_still_being_checked_keeps_what_core_knew(app: Application) {
             needs_login: false,
             modes: vec![],
             models: vec![],
+            asks: None,
         };
         let Up::Hello {
             version,
@@ -216,6 +241,8 @@ async fn an_agent_still_being_checked_keeps_what_core_knew(app: Application) {
             sessions,
             slots,
             memory_mb,
+            tools: None,
+            renews_github: None,
             terminals,
             api,
             update,
@@ -406,6 +433,8 @@ async fn slots_change_through_the_link_and_come_back_in_its_hello(app: Applicati
                 sessions,
                 slots: Some(6),
                 memory_mb: None,
+                tools: None,
+                renews_github: None,
                 terminals: vec![],
                 api: None,
                 update: None,
@@ -503,6 +532,7 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     needs_login: false,
                     modes: vec![],
                     models: vec![],
+                    asks: None,
                 });
                 frames.push(Up::Hello {
                     version,
@@ -511,6 +541,8 @@ async fn a_missing_agent_installs_through_the_link(app: Application) {
                     sessions,
                     slots,
                     memory_mb: None,
+                    tools: None,
+                    renews_github: None,
                     terminals: vec![],
                     api: None,
                     update: None,

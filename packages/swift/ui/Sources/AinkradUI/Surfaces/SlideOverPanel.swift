@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Content with a panel that slides over beside it (Hosts' quick view, Lore's Outline · Linked · History): on the right,
-/// where the content narrows once to make room, or, when `compact` (a 640 window), over the content's bottom as a sheet.
+/// where the content narrows once to make room, or, when `compact` (a 640 window), over the content's bottom as a sheet
+/// (`nested`: under the content instead, which shortens for it: a well is see-through, and covered a note's words).
 /// The panel is an island; it opens and closes in one motion (`coreSlideOver`: transform and opacity, the content
 /// reflowing on the same curve), and a new `id` while it is open crossfades its content in place. Reduce Motion: fades.
 public struct CoreSlideOver<ID: Hashable, Content: View, Panel: View>: View {
@@ -31,16 +32,24 @@ public struct CoreSlideOver<ID: Hashable, Content: View, Panel: View>: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: inset) {
+        let stacked = compact && nested
+        // One layout or the other, so the content keeps its identity when the window changes width.
+        let layout =
+            stacked
+            ? AnyLayout(VStackLayout(spacing: inset)) : AnyLayout(HStackLayout(alignment: .top, spacing: inset))
+        layout {
             content
-            if let id, !compact {
+            if let id, stacked {
+                island(id).padding([.leading, .trailing, .bottom], inset)
+                    .transition(.coreSlideOver(from: .bottom, reduce: reduce))
+            } else if let id, !compact {
                 island(id).frame(width: width)
                     .padding([.top, .trailing, .bottom], inset)
                     .transition(.coreSlideOver(from: .trailing, reduce: reduce))
             }
         }
         .overlay(alignment: .bottom) {
-            if let id, compact {
+            if let id, compact, !nested {
                 island(id).padding(inset).transition(.coreSlideOver(from: .bottom, reduce: reduce))
             }
         }

@@ -17,6 +17,9 @@ public struct SessionTimeline: Equatable, Sendable {
     public private(set) var config: [ConfigOption] = []
     /// How full the context is and what it has cost, as last reported.
     public private(set) var usage: ContextUsage?
+    /// The tokens each model used, in the order the session came to them. A turn counts for the model the agent
+    /// was on when it ended: a model picked while it worked is taken after that turn.
+    public private(set) var modelUse: [ModelUse] = []
     /// The `/` commands the agent offers.
     public private(set) var commands: [AgentCommand] = []
     /// The names of the images and files sent with a message, by the message item's id.
@@ -31,6 +34,10 @@ public struct SessionTimeline: Equatable, Sendable {
 
     /// Every file edit the agent made, in order.
     public var edits: [FileDiff] { steps.flatMap(\.diffs) }
+
+    /// Its edits to the session's own files: the agent's notes to itself elsewhere on the machine (a plan file in its
+    /// home folder) are no change to the work.
+    public func edits(in session: String) -> [FileDiff] { edits.filter { $0.isInside(session) } }
 
     /// The agent changed files or committed after Ainkrad last pushed (its "Pushed …" note): its pull request lacks
     /// them. A commit counts too: an agent that edits with the shell (`echo … >> README.md && git commit`) shows no
@@ -64,12 +71,18 @@ public struct SessionTimeline: Equatable, Sendable {
         return unquoted.split(whereSeparator: { "&|;\n".contains($0) }).contains { part in
             var words = part.split(whereSeparator: \.isWhitespace)[...]
             guard words.popFirst() == "git" else { return false }
-            while let word = words.first, word.hasPrefix("-") {
-                words.removeFirst()
-                if word == "-C" || word == "-c" { words = words.dropFirst() }
-            }
-            return words.first == "commit"
+            return gitCommand(words).first == "commit"
         }
+    }
+
+    /// The words after `git`'s own options (`-C dir`, `-c key=value`, `--no-pager`): its command and arguments.
+    public static func gitCommand<Word: StringProtocol>(_ words: ArraySlice<Word>) -> ArraySlice<Word> {
+        var words = words
+        while let word = words.first, word.hasPrefix("-") {
+            words = words.dropFirst()
+            if word == "-C" || word == "-c" { words = words.dropFirst() }
+        }
+        return words
     }
 
     /// Every row applied, by seq, so a late row can be put in its place.
@@ -141,17 +154,30 @@ public struct SessionTimeline: Equatable, Sendable {
                 kind: request.toolCall?.kind,
                 paths: request.toolCall?.paths ?? [],
                 command: request.toolCall?.command,
+                folder: request.toolCall?.folder,
                 diffs: request.toolCall?.diffs ?? [],
-                plan: request.toolCall?.plan
+                input: request.toolCall?.unshown,
+                url: request.toolCall?.url,
+                plan: request.toolCall?.plan,
+                always: request.always,
+                parts: request.parts
             )
             append(.ask(ask), seq: row.seq, at: row.at)
-        case .answer(let askID, let optionID):
+        case .answer(let askID, let optionID, let rule):
             guard let index = askIndex[askID], case .ask(var ask) = items[index].content else { return }
             ask.chosenOptionID = optionID
+            ask.rule = rule
             items[index].content = .ask(ask)
             // When it was answered: the time between asking and answering was spent waiting for the user.
             items[index].updatedAt = row.at
-        case .turnEnd(let end): append(.turnEnd(end), seq: row.seq, at: row.at)
+        case .turnEnd(let end):
+            if let used = end.usage, let on = setting("model")?.currentValue {
+                let place = modelUse.firstIndex { $0.model == on } ?? modelUse.endIndex
+                if place == modelUse.endIndex { modelUse.append(ModelUse(model: on)) }
+                modelUse[place].input += used.inputTokens
+                modelUse[place].output += used.outputTokens
+            }
+            append(.turnEnd(end), seq: row.seq, at: row.at)
         case .state(let state, let error): append(.state(state, error: error), seq: row.seq, at: row.at)
         case .gap(let range): append(.gap(range), seq: row.seq, at: row.at)
         case .note(let text): append(.note(text), seq: row.seq, at: row.at)
@@ -203,6 +229,8 @@ public struct SessionTimeline: Equatable, Sendable {
         if let diffs = fields.diffs { step.diffs = diffs }
         if let output = fields.output { step.output = output }
         if let command = fields.command { step.command = command }
+        if let purpose = fields.purpose { step.purpose = purpose }
+        if let input = fields.input { step.input = input }
         if index < items.count {
             items[index].content = .step(step)
             items[index].updatedAt = at

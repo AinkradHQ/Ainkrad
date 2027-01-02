@@ -5,68 +5,6 @@ import SwiftUI
 // The Advanced and Lock pictures (the mockup's `pv2.js` and `lockpv.js`): one entrance when the page opens, then they
 // react to their controls in 150-250 ms. Nothing loops. Reduce Motion: fades only.
 
-/// A small terminal that types `ainkrad status` once, then shows what it would say: this Core and its machines.
-struct TerminalPreview: View {
-    let lines: [String]
-    @State private var typed = 0
-    @State private var answered = false
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    static let command = "$ ainkrad status"
-    static let ink = Color(red: 0.902, green: 0.902, blue: 0.902)
-    static let dim = Color(red: 0.541, green: 0.565, blue: 0.608)
-    static let screen = Color(red: 0.090, green: 0.098, blue: 0.118)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Space.half + 1) {
-                ForEach([Color.red, .yellow, .green], id: \.self) {
-                    coreShape(Space.half + 0.5).fill($0).frame(width: Space.s1 + 1, height: Space.s1 + 1)
-                }
-            }
-            .padding(.bottom, Space.s2)
-            Text(verbatim: String(Self.command.prefix(typed))).foregroundStyle(Self.ink)
-            ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
-                Text(verbatim: line).foregroundStyle(Self.dim)
-                    .opacity(answered ? 1 : 0)
-                    .animation(.easeOut(duration: Motion.ui).delay(Double(i) * 0.15), value: answered)
-            }
-        }
-        .font(.system(size: MacTextSize.micro, design: .monospaced))
-        .lineLimit(1)
-        .padding(Space.s2)
-        .frame(maxWidth: .infinity, minHeight: Space.s8 * 2 + Space.s6, alignment: .topLeading)
-        .background(Self.screen, in: coreShape(Radius.control))
-        .task { await type() }
-    }
-
-    /// Types the command once (16 steps over 0.7 s), then the answer fades in; Reduce Motion shows it at once.
-    private func type() async {
-        guard typed == 0 else { return }
-        if reduce {
-            typed = Self.command.count
-            answered = true
-            return
-        }
-        try? await Task.sleep(for: .milliseconds(250))
-        for step in 1...Self.command.count {
-            guard !Task.isCancelled else { return }
-            typed = step
-            try? await Task.sleep(for: .milliseconds(44))
-        }
-        answered = true
-    }
-
-    /// What `ainkrad status` would answer, from this Core and its machines.
-    @MainActor static func answer(core: String?, link: String, runners: [Runner], sessions: [Session]) -> [String] {
-        let working = sessions.filter { $0.state.isBusy }.count
-        return [
-            "\(core ?? "core") · \(link.lowercased())",
-            "\(Plural.of(runners.count, "machine")) · \(working) working",
-        ]
-    }
-}
-
 /// A short log, newest last; "No secrets" pops on it after Copy Diagnostics.
 struct LogPreview: View {
     let lines: [(time: String, text: String)]

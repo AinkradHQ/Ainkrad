@@ -19,6 +19,10 @@ const PLANTED: &[(&str, &str)] = &[
         "github_pat_11ABCDEFG0123456789_abcdefghijklmnop",
     ),
     (
+        "github_token",
+        "ghs_123456_eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiI0MjQyIn0.bm90LWEtcmVhbC1zaWduYXR1cmU",
+    ),
+    (
         "device_token",
         "ak_run_Zx9QWERTYuiopASDFghjkl0123456789-_abcdEFG",
     ),

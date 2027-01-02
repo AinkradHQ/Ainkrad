@@ -351,6 +351,7 @@ pub async fn autonomy() -> laravel::Result<api::Autonomy> {
         away_edits: away.edits,
         away_stop: away.stop,
         paused: trust::paused().await,
+        target: trust::target().await,
         daily: daily().await?,
         budget_usd: budget().await?,
         asked: used.asked,

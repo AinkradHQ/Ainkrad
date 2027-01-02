@@ -119,9 +119,16 @@ extension LoreModel {
         dismissMerged()
         slide = .history
         Task {
-            if let id = currentID, let list = try? await source.versions(of: id) { versions = list }
+            if let id = currentID, let list = try? await source.versions(of: id) { showVersions(list) }
             pickVersion(merge.version)
         }
+    }
+
+    /// History's rows from Core's list. A version being looked at that a newer save has folded into its row is put
+    /// away: its bar would go and leave the page read-only.
+    func showVersions(_ list: [NoteVersion]) {
+        versions = NoteVersion.grouped(list)
+        if let pick = historyPick, !versions.contains(where: { $0.n == pick }) { pickVersion(nil) }
     }
 
     /// The open note changed in Core (another device): taken in at once while nothing here is unsaved.

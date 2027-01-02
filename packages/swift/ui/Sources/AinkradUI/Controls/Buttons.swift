@@ -214,8 +214,8 @@ public struct CoreSplitButton: View {
             Image(systemName: "chevron.down")
                 .coreFont(size: MacTextSize.meta, weight: .semibold)
                 .foregroundStyle(ink)
-                .frame(minHeight: size.height)
-                .padding(.horizontal, size == .small ? Space.s1 : Space.s2)
+                // As wide as tall at least: a click meant for the menu ran the main side (2027-01-01 walk).
+                .frame(minWidth: size.height, minHeight: size.height)
                 .background { ButtonFill(kind: kind, radius: size.radius, hover: state.hover, segment: .menu) }
                 // The one separator line the house allows: it is in Ahmed's own design of this button (2026-12-16).
                 .overlay(alignment: .leading) {

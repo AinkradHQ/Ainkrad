@@ -176,19 +176,6 @@ enum MachineFacts {
         return device.kind == .app && device.id != me
     }
 
-    /// What a session's slot light says: its state in a word.
-    static func stateWord(_ state: SessionState) -> String {
-        switch state {
-        case .working: "Working"
-        case .starting: "Starting"
-        case .asking: "Needs you"
-        case .waiting: "Ready"
-        case .interrupted: "Interrupted"
-        case .ended: "Ended"
-        case .failed: "Failed"
-        }
-    }
-
     /// Why an agent can't start, as a chip or a line says it: no trailing full stop.
     static func reason(_ agent: Components.Schemas.AgentInfo) -> String {
         var text = (agent.error ?? "Not ready").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -240,8 +227,25 @@ enum MachineFacts {
         runner.memoryMb.map { "\(max(1, Int((Double($0) / 1024).rounded()))) GB" }
     }
 
+    /// What the machine has left right now, like "0.6 GB" or "5 GB", while it is online and says so.
+    static func freeMemory(_ runner: Runner) -> String? {
+        guard runner.online, let mb = runner.freeMemoryMb else { return nil }
+        let gb = Double(mb) / 1024
+        return gb < 2 ? String(format: "%.1f GB", gb) : "\(Int(gb.rounded())) GB"
+    }
+
+    /// "Low on memory: 0.6 GB free", while the machine itself says it is short of memory.
+    static func shortOfMemory(_ runner: Runner) -> String? {
+        guard runner.online, runner.lowMemory == true else { return nil }
+        return "Low on memory" + (freeMemory(runner).map { ": \($0) free" } ?? "")
+    }
+
     /// Under 2 GB (the runner's `SMALL_MEMORY_MB`) AI Sessions crawl: a 1 GB server swapped for 12 minutes.
     static func lowMemory(_ runner: Runner) -> Bool { runner.memoryMb.map { $0 < 2048 } ?? false }
+
+    /// How many AI Sessions a machine's memory carries at once, at about 4 GB each (an agent and what it builds); nil
+    /// when an older machine didn't say its memory.
+    static func comfortable(_ runner: Runner) -> Int? { runner.memoryMb.map { max(1, $0 / 4096) } }
 }
 
 /// Add Machine: a code is made, the line is copied, the machine joins, or the code runs out first.

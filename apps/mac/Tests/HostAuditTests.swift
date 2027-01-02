@@ -21,6 +21,52 @@ struct HostAuditTests: TerminalFixtures {
         return (HostsModel(stores: stores, source: source, defaults: scratch.defaults), source, scratch)
     }
 
+    @Test func cancelWhileConnectingOpensNothing() async {
+        let (model, source, _) = model()
+        model.stores.runners.load([
+            Runner(
+                id: "m1", name: "lab-box", platform: "linux-x86_64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        source.hosts = [HostItem(id: "h1", fields: HostFields(name: "web", hostname: "web.example.dev"))]
+        var opened: String?
+        var toasts = 0
+        model.openTerminal = { opened = $0 }
+        model.showToast = { _ in toasts += 1 }
+        model.connect("h1")
+        model.cancelConnect("h1")
+        #expect(model.connecting.isEmpty)
+        await model.attempts["h1"]?.value
+        #expect(source.asked == ["keys h1"] && opened == nil && toasts == 0)
+        // Nor does a failure that arrives after Cancel.
+        source.failNext = .notFound(message: "No such host")
+        model.connect("h1")
+        model.cancelConnect("h1")
+        await model.attempts["h1"]?.value
+        #expect(opened == nil && toasts == 0)
+    }
+
+    @Test func aCancelThatComesAfterTheConnectWasSentEndsItsTerminal() async throws {
+        let (model, source, _) = model()
+        model.stores.runners.load([
+            Runner(
+                id: "m1", name: "lab-box", platform: "linux-x86_64", online: true, agents: [], version: "1",
+                lastSeenAt: now)
+        ])
+        source.hosts = [HostItem(id: "h1", fields: HostFields(name: "web", hostname: "web.example.dev"))]
+        var opened: String?
+        model.openTerminal = { opened = $0 }
+        // The size is read just before the request goes: Cancel lands while Core is opening the terminal.
+        model.openingSize = { [unowned model] in
+            model.cancelConnect("h1")
+            return (80, 24)
+        }
+        model.connect("h1")
+        try await until { source.asked.contains("end term-h1") }
+        #expect(source.asked == ["keys h1", "connect h1 m1", "end term-h1"])
+        #expect(opened == nil && model.connecting.isEmpty)
+    }
+
     /// H-2: a pasted `host:abc` splits all the same, so fixing Port alone clears the problem.
     @Test func aPastedBadPortSplitsAndFixingPortClearsIt() {
         var draft = HostDraft()
@@ -180,4 +226,8 @@ struct HostAuditTests: TerminalFixtures {
         #expect(source.keysChange(try event("host.deleted", host(key: "k2", jump: "h2"))))
         #expect(!source.keysChange(try event("host.created", host(key: nil))), "uses no key")
     }
+}
+
+extension FakeHostsSource {
+    func endTerminal(_ id: String) async throws(CoreError) { calls.record("end \(id)") }
 }

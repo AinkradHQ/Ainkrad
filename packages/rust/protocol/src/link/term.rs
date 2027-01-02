@@ -10,7 +10,7 @@
 //!
 //! Offsets are absolute byte positions in the terminal's output since it opened.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -320,6 +320,19 @@ impl Up {
     }
 }
 
+/// How long a machine has, from when a `term.close_idle` reaches it, to find the shell idle and
+/// end it. Core waits a second longer for the answer.
+pub const CLOSE_IDLE_WITHIN: Duration = Duration::from_secs(2);
+
+/// Now, as Unix milliseconds: the clock a `term.close_idle` expiry is written and read by.
+pub fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
 impl Down {
     /// This frame as a binary WebSocket frame, for the ones that carry terminal bytes.
     #[must_use]
@@ -352,6 +365,7 @@ impl Down {
                 | Down::TermResize(_)
                 | Down::TermSignal { .. }
                 | Down::TermClose { .. }
+                | Down::TermCloseIdle { .. }
                 | Down::TermAttach(_)
         )
     }
@@ -417,7 +431,11 @@ mod tests {
 
         assert_eq!(Up::from_binary(&[1, 200, b'x']), None, "a cut-off id");
         assert_eq!(Down::from_binary(&[1, 0]), None, "an up kind sent down");
-        assert!(Up::Pong.to_binary().is_none());
+        let pong = Up::Pong {
+            free_memory_mb: None,
+            low_memory: None,
+        };
+        assert!(pong.to_binary().is_none());
     }
 
     #[test]

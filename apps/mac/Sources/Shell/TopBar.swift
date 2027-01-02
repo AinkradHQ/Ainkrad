@@ -20,6 +20,7 @@ struct TopBar: View {
             TabRow().padding(.leading, !shell.fullScreen || lightsShown ? MainWindow.lightsInset : Space.s4)
             Spacer(minLength: Space.s3)
             StripMap().padding(.trailing, 6)
+            AwayChip()
             ForEach(StatusMenu.allCases, id: \.self) { StatusIcon(menu: $0) }
         }
         .padding(.trailing, Space.s4)
@@ -106,7 +107,7 @@ private struct WindowTab: View {
                         self.draft = nil
                         return true
                     }
-                    .accessibilityLabel("Window name")
+                    .accessibilityLabel("Tile name")
             } else {
                 Text(shell.title(app)).coreFont(size: MacTextSize.body, weight: on ? .semibold : .regular)
                     .lineLimit(1).frame(maxWidth: Self.widest, alignment: .leading)
@@ -199,7 +200,7 @@ private struct StripMap: View {
         .onTapGesture { shell.toggleOverview() }
         // Says what the bars are: a new user read them as two meaningless pills (2026-12-25 walk).
         .help(
-            "Your open windows, one bar each, on screen \(strip.page + 1) of \(strip.pageCount). Click for the "
+            "Your open tiles, one bar each, on screen \(strip.page + 1) of \(strip.pageCount). Click for the "
                 + ShellShortcut.overview.help
         )
         .accessibilityElement()

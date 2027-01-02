@@ -18,8 +18,6 @@ struct MachinesTests {
         #expect(MachineFacts.ago(now.addingTimeInterval(-30), now: now) == "now")
         #expect(MachineFacts.ago(now.addingTimeInterval(-240), now: now) == "4 min ago")
         #expect(MachineFacts.ago(now.addingTimeInterval(-86_400 * 3), now: now) == "3 days ago")
-        #expect(MachineFacts.stateWord(.asking) == "Needs you")
-        #expect(MachineFacts.stateWord(.waiting) == "Ready")
     }
 
     @Test func slotsCountRunningSessionsWorkingFirst() {
@@ -238,6 +236,15 @@ struct MachinesTests {
         #expect(MachineKind(platform: "linux-x86_64") == .server)
         #expect(MachineKind(platform: "linux-aarch64", memoryMb: 24 * 1024) == .server)
         #expect(MachineFacts.platformLine("macos-arm64") == "macOS · Apple silicon")
+    }
+
+    @Test func aMachineSaysWhatItCarries() {
+        func runner(_ platform: String, memoryMb: Int? = nil) -> Runner {
+            Runner(id: "m", name: "lab", platform: platform, online: true, agents: [], memoryMb: memoryMb)
+        }
+        #expect(MachineFacts.comfortable(runner("macos-arm64", memoryMb: 16 * 1024)) == 4)
+        #expect(MachineFacts.comfortable(runner("linux-x64", memoryMb: 1024)) == 1)
+        #expect(MachineFacts.comfortable(runner("linux-x64")) == nil)
     }
 
     @Test func addMachineMakesACodeWaitsThenJoinsOrExpires() {

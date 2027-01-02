@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{Before, Kind, Made, trust};
 use crate::http::errors::problem;
 use crate::hub::Hub;
-use crate::models::{Device, Level, Session, State};
+use crate::models::{Level, Session, State};
 use crate::session_updates;
 
 /// The kind.
@@ -229,6 +229,7 @@ pub async fn pick(
         level,
         decider: "rules",
         pick: ranking.chosen.clone(),
+        check: None,
         can_wait: true,
         facts: &facts,
         ranking: &ranking,
@@ -271,12 +272,19 @@ pub async fn asked_for(
         level: trust::level(&KIND).await,
         decider: "human",
         pick: own.chosen,
+        check: None,
         can_wait: false,
         facts: &facts,
         ranking: &ranking,
         before: None,
     })
     .await;
+}
+
+/// What the model `id` is called among `offered`; its id when it isn't one of them.
+pub fn name(offered: &[api::Choice], id: &str) -> String {
+    (offered.iter().find(|model| model.id == id))
+        .map_or_else(|| id.to_owned(), |model| model.name.clone())
 }
 
 /// After a step of `session` failed: one whose last steps all failed is recorded as stuck on
@@ -297,13 +305,9 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
         if !matches!(session.state, State::Working | State::Asking) || !stuck(&session.id).await? {
             return Ok(());
         }
-        let Some(machine) = Device::find(&session.runner_id).await? else {
+        let Some(offered) = session.offered_models().await? else {
             return Ok(());
         };
-        let offered = (machine.to_runner(true).agents.into_iter())
-            .find(|agent| agent.id == session.agent)
-            .map(|agent| agent.models)
-            .unwrap_or_default();
         let Some(on) =
             (session.model.clone()).or_else(|| offered.first().map(|model| model.id.clone()))
         else {
@@ -322,6 +326,7 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
             level,
             decider: "rules",
             pick: Some(to.clone()),
+            check: None,
             can_wait: false,
             facts: &facts,
             ranking: &ranking,
@@ -350,14 +355,10 @@ async fn unstick(session: &Session) -> laravel::Result<()> {
         }
         super::record(made).await;
         if level == Level::Act {
-            let name = |id: &str| {
-                (offered.iter().find(|model| model.id == id))
-                    .map_or_else(|| id.to_owned(), |model| model.name.clone())
-            };
             let note = format!(
                 "Moved to {}: its last {STUCK} steps failed on {}.",
-                name(&to),
-                name(&on)
+                name(&offered, &to),
+                name(&offered, &on)
             );
             set(&hub, session, to, note).await?;
         }

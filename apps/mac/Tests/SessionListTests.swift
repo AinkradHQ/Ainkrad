@@ -18,6 +18,67 @@ struct SessionListTests {
     }()
     private let projects = [project("p1", "Orbit"), project("p2", "Nimbus")]
 
+    @Test func aSessionThatWorksLongOrOnAMachineShortOfMemoryNeedsALook() {
+        var long = session("long", "p1", .working)
+        long.workingSince = now.addingTimeInterval(-45 * 60)
+        var fresh = session("fresh", "p1", .working)
+        fresh.workingSince = now.addingTimeInterval(-5 * 60)
+        var machine = Runner(id: "r", name: "lab", platform: "macos-arm64", online: true, agents: [])
+        #expect(SessionGuard.note(long, on: machine, now: now) == "It has worked for 45 min without a pause.")
+        #expect(SessionGuard.note(fresh, on: machine, now: now) == nil)
+
+        machine.freeMemoryMb = 614
+        machine.lowMemory = true
+        #expect(SessionGuard.note(fresh, on: machine, now: now) == "lab is low on memory: 0.6 GB free.")
+        // Only a working session: one that waits for you uses nothing.
+        #expect(SessionGuard.note(session("idle", "p1", .waiting), on: machine, now: now) == nil)
+
+        // It joins "Needs you", though it asks nothing.
+        let list = SessionList(
+            sessions: [fresh, long], projects: [project("p1", "Lanterna")], needing: ["long"], now: now)
+        #expect(list.groups.map(\.kind) == [.needsYou, .project])
+        #expect(list.groups[0].buckets.flatMap(\.sessions).map(\.id) == ["long"])
+        #expect(list.groups[1].buckets.flatMap(\.sessions).map(\.id) == ["fresh"])
+    }
+
+    @Test func oneStateModelSaysWhereASessionStands() {
+        func stopped(_ kind: Components.Schemas.Session.NeedsPayload.KindPayload?, _ text: String = "") -> Session {
+            var stopped = session("w", "p1", .waiting)
+            stopped.needs = kind.map { .init(kind: $0, text: text) }
+            return stopped
+        }
+        #expect(session("a", "p1", .working).phase == .working)
+        #expect(session("a", "p1", .starting).phaseLabel == "Starting")
+        // Nothing runs and nothing is open: only then is it ready, and it needs nobody.
+        #expect(stopped(nil).phase == .ready && !stopped(nil).needsYou)
+        // It stopped short: the row says which way, and why.
+        #expect(
+            stopped(.question, "Skip the flaky test, or fix it?").needLine == "Asks: Skip the flaky test, or fix it?")
+        let limit = stopped(.blocked, "Its account is at its usage limit. Send your message again on another account.")
+        #expect(limit.phase == .blocked && limit.needsYou)
+        let raw = "agent executor error: model crashed at step 4: 0x7f"
+        #expect(stopped(.failed, raw).needLine == "Failed: It stopped with an error.")
+        #expect(session("a", "p1", .interrupted).needLine == "Blocked: The machine restarted. Send a message to go on.")
+        #expect(session("a", "p1", .failed).phase == .failed)
+        var away = session("a", "p1", .failed)
+        away.archived = true
+        #expect(!away.needsYou)
+
+        // One "Needs you" group holds all three.
+        let list = SessionList(
+            sessions: [limit, session("f", "p1", .failed), session("r", "p2", .waiting)], projects: projects, now: now,
+            calendar: calendar)
+        #expect(list.groups.map(\.title) == ["Needs you", "Nimbus"])
+        #expect(list.groups[0].buckets.flatMap(\.sessions).map(\.id) == ["w", "f"])
+
+        // The thread's last note says it in two lines: what, then what to do.
+        let note = ThreadBlock.Note(kind: .caution, text: "It stopped with an error.")
+        let words = ThreadNoteView.words(note, need: limit.need)
+        #expect(words.title == "Blocked: Its account is at its usage limit.")
+        #expect(words.text == "Send your message again on another account.")
+        #expect(ThreadNoteView.words(note, need: nil).title == "It stopped with an error.")
+    }
+
     @Test func needsYouComesFirstThenEachProjectInItsOrder() {
         let list = SessionList(
             sessions: [
@@ -86,11 +147,11 @@ struct SessionListTests {
     }
 
     @Test func onlyAFileChangeAskIsOneAnEditsModeAnswers() throws {
-        #expect(try asking("edit", "Edit src/a.ts").asksToChangeFiles)
-        #expect(try !asking("execute", "pnpm build").asksToChangeFiles)
-        #expect(!session("a", "p1", .working).asksToChangeFiles)
         #expect(ModeKind("bypassPermissions") == .bypass && ModeKind("acceptEdits") == .edit)
         #expect(ModeKind("auto") == .auto && ModeKind("plan") == .plan && ModeKind("default") == .manual)
+        // An agent without modes says whether it asks; nothing when its machine can't tell.
+        #expect(ModeWords.asking(true)?.title == "Asks first" && ModeWords.asking(false)?.title == "Bypass")
+        #expect(ModeWords.asking(nil) == nil)
     }
 
     @MainActor @Test func aDraftStartsWhereYouWorkedLastOnThatProjectsMachine() {
@@ -172,17 +233,19 @@ struct SessionListTests {
         draft.model = "opus"
         #expect(draft.startModel(in: stores) == "opus")
         // No count until the machine says how many it runs.
-        #expect(stores.slots(of: stores.runners["on"]!) == nil)
+        #expect(stores.slots(of: [stores.runners["on"]!]) == nil)
         let roomy = Runner(
             id: "x", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 3)
-        #expect(stores.slots(of: roomy) == "3 of 3 free")
+        #expect(stores.slots(of: [roomy]) == "3 of 3 free")
         // Ready sessions give their slot up, so only running ones count.
         let busy = Runner(
             id: "r", name: "box", platform: "linux", online: true, agents: [], version: nil, lastSeenAt: nil, slots: 2)
         stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting), session("a", "p1", .asking)])
-        #expect(stores.slots(of: busy) == "all 2 busy, it waits")
+        #expect(stores.slots(of: [busy]) == "all 2 busy, it waits")
         stores.sessions.load([session("w", "p1", .working), session("q", "p1", .waiting)])
-        #expect(stores.slots(of: busy) == "1 of 2 free")
+        #expect(stores.slots(of: [busy]) == "1 of 2 free")
+        // "Any machine" counts over all of them.
+        #expect(stores.slots(of: [busy, roomy]) == "4 of 5 free")
         // Picking the offline machine on purpose keeps it.
         draft.runner = "off"
         #expect(draft.runner(in: stores)?.id == "off" && draft.pinned(in: stores)?.id == "off")
@@ -207,13 +270,47 @@ struct SessionListTests {
         #expect(model.reply == "Also add tests")
     }
 
+    @MainActor @Test func wordsSentWhileAPlanWaitsSendThePlanBack() async throws {
+        let core = GatedCore()
+        let connection = CoreConnection(
+            endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
+        var asking = session("a", "p1", .asking)
+        let plan = try OpenAPIObjectContainer(unvalidatedValue: ["kind": "switch_mode", "title": "Ready to code?"])
+        asking.pendingAsk = .init(
+            askId: "ask-1", toolCall: plan,
+            options: [
+                .init(optionId: "go", name: "Yes, and edit", kind: "allow_once"),
+                .init(optionId: "plan", name: "No, keep planning", kind: "reject_once"),
+            ])
+        let stores = CoreStores()
+        stores.sessions.load([asking])
+        let model = SessionsModel(stores: stores) { connection }
+        model.selection = "a"
+        model.reply = "Drop fix 3"
+        let sent = Task { await model.sendReply() }
+        // The plan goes back with "keep planning"; the words wait for the turn that ends with it.
+        try await until { await core.holds("/answer") }
+        let answer = try #require(await core.sent("/answer"))
+        #expect(String(decoding: answer, as: UTF8.self).contains("\"plan\""))
+        #expect(model.waiting("a").map(\.queued) == [true])
+        await core.release("/answer")
+        await sent.value
+        // A command waiting for a yes is not answered by words: they only queue.
+        var command = session("c", "p1", .asking)
+        command.pendingAsk = .init(
+            askId: "ask-2", toolCall: try OpenAPIObjectContainer(unvalidatedValue: ["kind": "execute"]),
+            options: [.init(optionId: "no", name: "Deny", kind: "reject_once")])
+        #expect(command.planToSendBack == nil)
+    }
+
     @MainActor @Test func aQueuedMessageGoingOutNeverLeavesTheBoxBusy() async throws {
         let core = GatedCore()
         let connection = CoreConnection(
             endpoint: try CoreEndpoint("http://127.0.0.1:7420"), token: "t", transport: core)
         let stores = CoreStores()
         stores.sessions.load([session("a", "p1", .working, minutesAgo: 2)])
-        let model = SessionsModel(stores: stores) { connection }
+        let scratch = Scratch()
+        let model = SessionsModel(stores: stores, defaults: scratch.defaults, remembers: false) { connection }
         model.selection = "a"
         model.reply = "Also add tests"
         await model.sendReply()
@@ -226,6 +323,7 @@ struct SessionListTests {
         // The mode change finishes first, then the queued message.
         await core.release("/mode")
         await mode.value
+        #expect(scratch.defaults.string(forKey: Prefs.agentMode("claude").key) == nil, "the pick stays in its session")
         await core.release("/prompt")
         try await until { model.pending["a"]?.map(\.queued) == [false] }
         try await Task.sleep(for: .milliseconds(50))
@@ -238,6 +336,11 @@ struct SessionListTests {
             PlainError.sentence("git worktree add failed: fatal: x")
                 == "The machine couldn't make a working copy of the project.")
         #expect(PlainError.sentence("Out of credits") == "Out of credits")
+        // An empty repo's error reads as it is and names the repo, so the notice can offer its first commit.
+        let empty = "example/demo-web has no commits yet. Create its first commit, then try again."
+        #expect(PlainError.sentence(empty) == empty)
+        #expect(PlainError.emptyRepo(empty) == "example/demo-web")
+        #expect(PlainError.emptyRepo("Out of credits") == nil)
         let git = "git fetch failed: fatal: Authentication failed for 'https://github.com/river/demo.git/'"
         #expect(PlainError.sentence(git) == "The machine couldn't sign in to the repository.")
         #expect(
@@ -304,6 +407,16 @@ struct SessionListTests {
         #expect(!session.spansRepos && session.repoHeads.isEmpty)
     }
 
+    @MainActor @Test func theBranchLineNamesTheBranchItsWorkGrewFrom() {
+        var session = session("a", "p1", .waiting)
+        session.branch = "fix/ci"
+        session.branches = [.init(name: "fix/ci")]
+        #expect(BranchLine(session: session, base: "main").title == "fix/ci → main")
+        // The agent cut it from a pull request's branch, not from the project's base: that is where it lands.
+        session.branches = [.init(name: "fix/ci", base: "chore/import")]
+        #expect(BranchLine(session: session, base: "main").title == "fix/ci → chore/import")
+    }
+
     @Test func changesGroupByRepoOnlyAcrossRepos() {
         let api = Changes.File(path: "README.md", status: "modified", patch: "", repo: "api")
         let web = Changes.File(path: "README.md", status: "modified", patch: "", repo: "web")
@@ -343,21 +456,6 @@ private func project(_ id: String, _ name: String) -> Project {
     return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
 }
 
-struct SessionLayoutTests {
-    @MainActor @Test func theSidePanelNeverMakesTheWindowWiderThanItIs() {
-        // Wide: the panel as wanted, beside the conversation.
-        #expect(SessionDetail.panelFit(available: 1400, wanted: 360) == (360, false))
-        // Tighter: narrower, still beside it.
-        let tight = SessionDetail.panelFit(available: 860, wanted: 360)
-        #expect(!tight.over && tight.width >= SessionDetail.panelMinimum && tight.width < 360)
-        // A half-screen window: over the conversation, inside the window.
-        let narrow = SessionDetail.panelFit(available: 560, wanted: 600)
-        #expect(narrow.over && narrow.width <= 560)
-        // Beside it, the conversation keeps the room its ask buttons and box menus need.
-        #expect(SessionDetail.panelFit(available: 760, wanted: 360).over)
-    }
-}
-
 /// A Core that holds each request until the test lets it through, then accepts it (202).
 actor GatedCore: ClientTransport {
     private var held: [String: CheckedContinuation<Void, Never>] = [:]
@@ -368,6 +466,11 @@ actor GatedCore: ClientTransport {
     func sent(_ suffix: String) -> Data? { bodies.first { $0.key.hasSuffix(suffix) }?.value }
 
     func holds(_ suffix: String) -> Bool { held.keys.contains { $0.hasSuffix(suffix) } }
+
+    /// A path ending in a key of this answers with that body, rather than an empty 202.
+    private var replies: [String: (status: HTTPResponse.Status, body: Data)] = [:]
+
+    func reply(_ suffix: String, _ status: HTTPResponse.Status = .ok, json: Data) { replies[suffix] = (status, json) }
 
     func release(_ suffix: String) {
         guard let path = held.keys.first(where: { $0.hasSuffix(suffix) }) else { return }
@@ -380,6 +483,11 @@ actor GatedCore: ClientTransport {
         let path = request.path ?? ""
         if let body { bodies[path] = try? await Data(collecting: body, upTo: 1 << 20) }
         await withCheckedContinuation { held[path] = $0 }
-        return (HTTPResponse(status: .accepted), nil)
+        guard let reply = replies.first(where: { path.hasSuffix($0.key) })?.value else {
+            return (HTTPResponse(status: .accepted), nil)
+        }
+        return (
+            HTTPResponse(status: reply.status, headerFields: [.contentType: "application/json"]), HTTPBody(reply.body)
+        )
     }
 }

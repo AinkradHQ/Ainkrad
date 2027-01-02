@@ -245,6 +245,19 @@ final class Wallpapers {
         }
     }
 
+    /// A photo's small preview, tried a few times: one failed request must not leave its tile empty for good. Nil when
+    /// none of them brought a picture.
+    func thumbnail(_ id: String, wait: Duration = .seconds(1)) async -> NSImage? {
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(for: wait * attempt) }
+            if Task.isCancelled { break }
+            if let data = try? await fetch(Picsum.thumb(id)), let image = NSImage(data: data), image.isValid {
+                return image
+            }
+        }
+        return nil
+    }
+
     // MARK: Files
 
     private func file(_ wall: CoreWallpaper, _ theme: CoreTheme) -> URL { Self.file(wall, theme, in: folder) }

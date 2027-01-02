@@ -42,7 +42,7 @@ public struct SessionUpdateRow: Decodable, Equatable, Sendable {
         case "ask": return .ask(try row.decode(AskRequest.self, forKey: .data))
         case "answer":
             let answer = try row.decode(Answer.self, forKey: .data)
-            return .answer(askID: answer.askID, optionID: answer.optionID)
+            return .answer(askID: answer.askID, optionID: answer.optionID, rule: answer.rule)
         case "turn_end": return .turnEnd(try row.decode(SessionTimeline.TurnEnd.self, forKey: .data))
         case "state":
             let state = try row.decode(State.self, forKey: .data)
@@ -71,7 +71,7 @@ enum Update: Equatable, Sendable {
     /// The agent asked for permission.
     case ask(AskRequest)
     /// The user answered an ask.
-    case answer(askID: String, optionID: String)
+    case answer(askID: String, optionID: String, rule: String?)
     /// A turn ended.
     case turnEnd(SessionTimeline.TurnEnd)
     /// The session changed state.
@@ -95,10 +95,12 @@ private struct User: Decodable {
 private struct Answer: Decodable {
     let askID: String
     let optionID: String
+    let rule: String?
 
     enum CodingKeys: String, CodingKey {
         case askID = "ask_id"
         case optionID = "option_id"
+        case rule
     }
 }
 private struct State: Decodable {

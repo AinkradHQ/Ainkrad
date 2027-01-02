@@ -35,8 +35,9 @@ pub fn add(items: Vec<String>, repos: Vec<String>, json: bool) -> Result<()> {
         let repos = match p.repos.as_slice() {
             [] => String::new(),
             [one] => one
-                .default_branch
+                .base
                 .as_ref()
+                .or(one.default_branch.as_ref())
                 .map_or(String::new(), |b| format!(" (branch {b})")),
             _ => format!(" (repos {})", repo_names(p)),
         };

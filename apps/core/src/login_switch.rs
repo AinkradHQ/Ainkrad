@@ -88,8 +88,9 @@ static RESETS_AT: LazyLock<Regex> =
     reason = "constant patterns; the tests below compile them"
 )]
 static RESETS_IN: LazyLock<Regex> = LazyLock::new(|| {
-    // "try again in 2 hours 15 minutes", "reset after 1h30m0s": the units are read by PART.
-    Regex::new(r"(?i)(?:try again in|reset(?:s)? (?:after|in))\s+([0-9a-z ,]+)")
+    // "try again in 2 hours 15 minutes", "reset after 1h30m0s", "Please retry in 22h42m41.05s": the
+    // units are read by PART.
+    Regex::new(r"(?i)(?:try again in|retry in|reset(?:s)? (?:after|in))\s+([0-9a-z ,]+)")
         .expect("a valid pattern")
 });
 
@@ -266,6 +267,12 @@ mod tests {
         assert_eq!(
             refusal("[429 Too Many Requests] RESOURCE_EXHAUSTED"),
             Some(Refusal::Limited(None))
+        );
+        // The Antigravity CLI, as its whole answer to a prompt (2027-01-01 walk).
+        let antigravity = "agent executor error: generating and executing: Error 429, Message: You exceeded your current quota, please check your plan and billing details.\nPlease retry in 22h42m41.053815588s., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.Help]]";
+        assert_eq!(
+            refusal(antigravity),
+            Some(Refusal::Limited(Some(Until::In(22 * 3600 + 42 * 60))))
         );
     }
 

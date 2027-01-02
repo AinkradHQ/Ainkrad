@@ -23,10 +23,12 @@ use crate::models::{EndReason, Project, Session, TermState, Terminal, Unstored};
 pub mod attach;
 mod cleanup;
 pub mod relay;
+mod titles;
 
-pub use cleanup::{Limits, sweep, sweep_with, touch};
+pub use cleanup::{Limits, end_if_idle, sweep, sweep_with, touch};
 
 pub use relay::Relay;
+pub(crate) use titles::follow_session;
 
 /// A terminal to open, as checked by its handler.
 pub struct NewTerminal {
@@ -97,14 +99,16 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         if open >= MAX_PER_MACHINE as u64 {
             return Err(problem(409, term::too_many()));
         }
-        // A title given here is a label (a restart keeps the old one); only a rename locks
-        // the shell's title out.
+        // A title given here is a label (a restart keeps the old one); a rename locks the
+        // shell's title out, as does an AI Session's folder: its terminal keeps the session's
+        // title, not the shell's raw path.
+        let renamed = matches!(new.folder, TerminalFolder::Session { .. });
         let terminal = create!(Terminal {
             id: String::from(TerminalId::generate()),
             runner_id: new.runner_id.clone(),
             folder: Json(new.folder.clone()),
             title: new.title.clone().unwrap_or_else(|| label.clone()),
-            renamed: false,
+            renamed,
             state: TermState::Running,
             host_id: new.host_id.clone(),
         })
@@ -120,7 +124,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         &terminal.id,
         &new.runner_id,
         (new.cols, new.rows),
-        false,
+        terminal.renamed,
         false,
     );
     let frame = Down::TermOpen(term::Open {
@@ -173,10 +177,9 @@ async fn resolve(new: &NewTerminal) -> laravel::Result<(Folder, String)> {
                 id: id.clone(),
                 repo: found.name.clone(),
                 url: found.repo_url.clone(),
-                base: found
-                    .default_branch
-                    .clone()
-                    .unwrap_or_else(|| "HEAD".into()),
+                base: (found.starts_from(project.base_branch.as_deref()))
+                    .unwrap_or("HEAD")
+                    .to_owned(),
             };
             Ok((folder, title))
         }
@@ -297,7 +300,9 @@ pub async fn remove(terminal: Terminal) -> laravel::Result<()> {
     .await
 }
 
-/// Marks a terminal ended, says so (`terminal.exited`) and closes its viewers.
+/// Marks a terminal ended, says so (`terminal.exited`) and closes its viewers. One that ended
+/// meanwhile (its exit and the answer that it was idle arrive together) stays as it ended,
+/// and `terminal` becomes that row.
 async fn finish(
     terminal: &mut Terminal,
     reason: EndReason,
@@ -305,7 +310,16 @@ async fn finish(
     signal: Option<String>,
     error: Option<String>,
 ) -> laravel::Result<()> {
-    db::transaction(async |_| {
+    let ended = db::transaction(async |_| {
+        let now = Terminal::query()
+            .filter(Terminal::id.eq(&terminal.id))
+            .lock_for_update()
+            .first()
+            .await?;
+        if let Some(row) = now.filter(|row| row.state == TermState::Ended) {
+            *terminal = row;
+            return Ok(false);
+        }
         update!(terminal {
             state: TermState::Ended,
             reason: Some(reason),
@@ -318,9 +332,12 @@ async fn finish(
         .await?;
         connections::closed(terminal).await?;
         event_log::append("terminal.exited", &terminal.id, terminal.to_event()).await?;
-        Ok(())
+        Ok(true)
     })
     .await?;
+    if !ended {
+        return Ok(());
+    }
     let (_, relay) = services().await?;
     let exit = AttachEvent::Exit {
         reason: reason.into(),

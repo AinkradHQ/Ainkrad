@@ -8,21 +8,62 @@ use laravel::db;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{KINDS, Kind, model};
+use super::{KINDS, Kind, model, permission};
 use crate::http::errors::problem;
 use crate::models::Level;
 use crate::{event_log, settings};
 
-/// The checked decisions a kind needs before it may act: the least that can show [`TARGET`].
-pub const NEEDED: u32 = 59;
-/// The percent right a kind must be counted on for before it may act.
+/// The percent right a kind must be counted on for before it may act, until the person sets
+/// another. A session's requests always need this much: what is answered there runs unasked.
 pub const TARGET: u8 = 95;
+/// The targets the person can choose among, each with the checked decisions it needs: the
+/// least that can show it, that many right out of that many.
+pub const TARGETS: [(u8, u32); 3] = [(95, 59), (90, 29), (80, 14)];
 /// While a kind acts, one decision in this many still goes to the person.
 pub const SPOT_IN: u32 = 10;
 /// While a kind suggests, one question in this many hides the pick, so the answer is checked.
 pub const BLIND_IN: u32 = 2;
 
 const PAUSED: &str = "decisions.paused";
+const TARGET_KEY: &str = "decisions.target";
+
+/// The target the person set for the kinds that may have one; [`TARGET`] until they do, and
+/// for a setting that can't be read.
+pub async fn target() -> u8 {
+    let set = (settings::get(TARGET_KEY).await.ok().flatten())
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u8::try_from(value).ok());
+    set.filter(|set| TARGETS.iter().any(|(target, _)| target == set))
+        .unwrap_or(TARGET)
+}
+
+/// What `kind` must show before it may act: the percent right, and the checked decisions.
+async fn bar(kind: &Kind) -> (u8, u32) {
+    let target = match kind.id == permission::KIND.id {
+        true => TARGET,
+        false => target().await,
+    };
+    let needed = TARGETS.iter().find(|(percent, _)| *percent == target);
+    (target, needed.map_or(u32::MAX, |(_, needed)| *needed))
+}
+
+/// Sets the target. Every kind's evidence reads against it from now on: one that acts on less
+/// goes back to suggesting, and none starts acting by itself.
+pub async fn set_target(target: u8) -> laravel::Result<()> {
+    if !TARGETS.iter().any(|(percent, _)| *percent == target) {
+        return Err(problem(422, "Pick 95, 90 or 80 percent."));
+    }
+    settings::set(TARGET_KEY, target.into()).await?;
+    for kind in KINDS {
+        let mut trust = current(kind).await;
+        if trust.level == Level::Act && !evidence(kind, trust.since).await?.ready {
+            take_back(kind, &mut trust, "You raised how sure it must be.").await;
+        } else {
+            announce(kind).await?;
+        }
+    }
+    Ok(())
+}
 
 /// A kind's trust as it is kept in settings.
 #[derive(Default, Serialize, Deserialize)]
@@ -159,15 +200,16 @@ pub async fn evidence(
     let checked = u32::try_from(checks.len()).unwrap_or(u32::MAX);
     // Rounded down: the percent is a promise, so it never claims more than the bound.
     let bound = (at_least(right.into(), checked.into()) * 100.0).floor() as u8;
+    let (target, needed) = bar(kind).await;
     Ok(api::DecisionEvidence {
         checked,
         right,
         at_least: bound,
         blind,
         spot,
-        needed: NEEDED,
-        target: TARGET,
-        ready: checked >= NEEDED && bound >= TARGET,
+        needed,
+        target,
+        ready: checked >= needed && bound >= target,
     })
 }
 
@@ -201,10 +243,11 @@ pub async fn kind(kind: &Kind) -> laravel::Result<api::DecisionKind> {
 pub async fn set_level(kind: &Kind, level: Level) -> laravel::Result<api::DecisionKind> {
     let since = stored(kind).await.since;
     if level == Level::Act && !evidence(kind, since).await?.ready {
+        let (target, needed) = bar(kind).await;
         return Err(problem(
             422,
             format!(
-                "It needs {NEEDED} checked decisions and at least {TARGET}% right before it can act."
+                "It needs {needed} checked decisions and at least {target}% right before it can act."
             ),
         ));
     }
@@ -231,4 +274,19 @@ pub async fn paused() -> bool {
 /// Pauses acting everywhere, or resumes it. The levels are kept.
 pub async fn set_paused(paused: bool) -> laravel::Result<()> {
     settings::set(PAUSED, paused.into()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_target_needs_the_least_checks_that_can_show_it() {
+        for (target, needed) in TARGETS {
+            let share = f64::from(target) / 100.0;
+            assert!(at_least(needed.into(), needed.into()) >= share);
+            assert!(at_least(u64::from(needed) - 1, u64::from(needed) - 1) < share);
+        }
+        assert!(TARGETS.iter().any(|(target, _)| *target == TARGET));
+    }
 }

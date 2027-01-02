@@ -57,6 +57,10 @@ extension SessionTimeline {
         public internal(set) var output: String?
         /// The command an `execute` step runs.
         public internal(set) var command: String?
+        /// The agent's own words for what the step is for (`rawInput`'s description, or a wait's reason).
+        public internal(set) var purpose: String?
+        /// A tool's arguments as the agent sent them (`rawInput`), as pretty-printed JSON; a command is in `command`.
+        public internal(set) var input: String?
     }
 
     /// One of the agent's settings (ACP session config option): model, mode, effort, …
@@ -156,6 +160,11 @@ extension SessionTimeline {
         /// `nil` for a new file.
         public let oldText: String?
         public let newText: String
+
+        /// The file is in the session's own folder. A path that isn't absolute is taken from that folder.
+        // ponytail: goes by the machine keeping a session's files under `work/<session id>` (runner
+        // `Workspaces::worktree`). If that layout changes, have the machine name the folder instead.
+        public func isInside(_ session: String) -> Bool { !path.hasPrefix("/") || path.contains("/\(session)/") }
     }
 
     /// One line of the agent's plan (ACP `PlanEntry`).
@@ -187,16 +196,37 @@ extension SessionTimeline {
         public let paths: [String]
         /// The command it wants to run.
         public let command: String?
+        /// The folder the command would run in, when the agent names one.
+        public let folder: String?
         /// The edits it wants to make.
         public let diffs: [FileDiff]
+        /// The arguments (`rawInput`) the card shows in no other way, as pretty-printed JSON; `nil` when there are
+        /// none.
+        public let input: String?
+        /// The address it wants to read (`rawInput.url`): the title is the agent's own words.
+        public let url: String?
         /// The plan it asks you to approve before it leaves plan mode, as Markdown.
         public let plan: String?
+        /// The command's kind (`gh run view --log`), when the person can always allow it in the project
+        /// (`POST /permission-rules`): one plain command that runs inside the session's folder.
+        public let always: String?
+        /// A command made of several: each one, in order. Empty for a single command.
+        public let parts: [AskPart]
         /// The option the user picked; `nil` while open.
         public internal(set) var chosenOptionID: String?
+        /// The kind of the person's own rule that answered it; `nil` when they answered themselves.
+        public internal(set) var rule: String?
 
         public var isOpen: Bool { chosenOptionID == nil }
         /// The option the user picked, while it is one of ``options``.
         public var chosen: AskOption? { options.first { $0.id == chosenOptionID } }
+    }
+
+    /// One command of an ``Ask`` that runs several.
+    public struct AskPart: Decodable, Equatable, Sendable {
+        public let command: String
+        /// It only reads inside the session's folder.
+        public let reads: Bool
     }
 
     /// One choice of an ``Ask``.
@@ -256,6 +286,13 @@ extension SessionTimeline {
         case maxTokens = "max_tokens"
         case maxTurnRequests = "max_turn_requests"
         case refusal, cancelled, error
+    }
+
+    /// What the turns on one model used: `model` is the value of the agent's model setting.
+    public struct ModelUse: Equatable, Sendable {
+        public let model: String
+        public var input = 0
+        public var output = 0
     }
 
     /// ACP `Usage` of one turn, as the agent reported it.

@@ -5,7 +5,7 @@ use laravel::prelude::*;
 use laravel::validation::Sometimes;
 
 use crate::brain::memories::{self, Draft, Edit};
-use crate::brain::{brief, recheck};
+use crate::brain::{brief, recheck, undo as undoing};
 use crate::http::errors::problem;
 use crate::http::present;
 use crate::models::{Project, Session};
@@ -28,6 +28,8 @@ pub struct NewMemory {
     session_id: Option<String>,
     /// That prompt's place in the session's history.
     seq: Option<u64>,
+    /// Save it as the project's note, on as many lines as it has.
+    note: Option<bool>,
 }
 
 #[laravel::input]
@@ -45,6 +47,10 @@ pub struct EditMemory {
 
 #[laravel::query]
 pub struct Told {
+    /// The prefix the app would send with that session, trimmed, shown in the rules. One too long
+    /// for a session is left out, as a query's bad value is.
+    #[validate(max_length(40))]
+    branch_prefix: Option<String>,
     /// The project a session would start in. Left out, or one Core doesn't know: the page for
     /// every project.
     project: Option<String>,
@@ -94,6 +100,7 @@ pub async fn store(
         via,
         source,
         instead_of: None,
+        note: input.note.unwrap_or(false),
     })
     .await?;
     Ok((StatusCode::CREATED, Json(saved)))
@@ -125,10 +132,11 @@ pub async fn confirm(Params(id): Params<String>) -> laravel::Result<Json<api::Me
 
 /// `POST /api/brain/changes/{id}/undo`.
 pub async fn undo(Params(change): Params<u64>) -> laravel::Result<Json<api::MemoryChanged>> {
-    Ok(Json(memories::undo(change).await?))
+    Ok(Json(undoing::undo(change).await?))
 }
 
-/// `GET /api/brain/brief?project`.
+/// `GET /api/brain/brief?project&branch_prefix`.
 pub async fn brief(Query(input): Query<Told>) -> laravel::Result<Json<api::Brief>> {
-    Ok(Json(brief::brief(input.project.as_deref()).await?))
+    let prefix = input.branch_prefix.as_deref().map(str::trim);
+    Ok(Json(brief::brief(input.project.as_deref(), prefix).await?))
 }

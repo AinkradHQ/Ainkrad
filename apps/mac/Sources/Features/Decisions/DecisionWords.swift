@@ -125,22 +125,44 @@ enum DecisionWords {
             : "checked decisions were right. Agreeing with a pick you were shown never counts."
     }
 
-    /// What stands between a kind and acting.
-    static func notReady(_ kind: DecisionKind) -> String {
+    /// What stands between a kind and acting, and how long that takes at `pace` checked decisions a day.
+    static func notReady(_ kind: DecisionKind, pace: Double = 0) -> String {
         let evidence = kind.evidence
         let missing = evidence.needed - evidence.checked
         if missing > 0 {
-            return "\(missing) more checked \(missing == 1 ? "decision" : "decisions") before it can act."
+            let more = "\(missing) more checked \(missing == 1 ? "decision" : "decisions") before it can act"
+            guard pace > 0 else { return "\(more)." }
+            let days = Int((Double(missing) / pace).rounded(.up))
+            let span =
+                switch days {
+                case ...1: "a day"
+                case ..<14: "\(days) days"
+                case ..<60: "\((days + 3) / 7) weeks"
+                default: "\((days + 15) / 30) months"
+                }
+            return "\(more): about \(span) at your pace."
         }
         return "It can act once it is at least \(evidence.target)% right. Now: at least \(evidence.atLeast)%."
     }
 
+    /// How many decisions of `kind` the person checked a day, over the last two weeks.
+    // ponytail: counted from the decisions this Mac holds (the newest few hundred). Core could say it exactly.
+    static func pace(of kind: DecisionKind, in decisions: [CoreDecision], now: Date = .now) -> Double {
+        let span: TimeInterval = 14 * 86_400
+        let checked = decisions.count { $0.kind == kind.id && $0.right != nil && now.timeIntervalSince($0.at) < span }
+        return Double(checked) / 14
+    }
+
     // MARK: A decision
 
-    /// The options that can be used, Ainkrad's pick first.
+    /// The options that can be used: Ainkrad's pick first when it is shown.
     static func options(of decision: CoreDecision) -> [Components.Schemas.DecisionCandidate] {
         let usable = decision.candidates.filter { $0.rejected == nil }
-        guard decision.asked == .suggest else { return usable }
+        guard decision.asked == .suggest else {
+            // Its pick is hidden: where a session starts is listed by name, so the order gives no hint of it.
+            guard [machine, account, model].contains(decision.kind) else { return usable }
+            return usable.sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+        }
         return usable.filter { $0.id == decision.pick } + usable.filter { $0.id != decision.pick }
     }
 
@@ -175,6 +197,12 @@ enum DecisionWords {
         }
     }
 
+    /// After a blind answer: whether Ainkrad picked the same.
+    static func reveal(_ decision: CoreDecision) -> String {
+        decision.right == true
+            ? "Ainkrad picked the same." : "Ainkrad picked \(label(decision.pick, in: decision) ?? "another option")."
+    }
+
     /// Under a question whose pick isn't marked: what Ainkrad did already, or that it has a pick.
     static func unshown(_ decision: CoreDecision) -> String {
         switch (decision.asked, decision.kind) {
@@ -205,13 +233,20 @@ enum DecisionWords {
                 && (decision.answer == nil || decision.asked == .spot)
             let words =
                 switch decision.answer {
-                case _ where allowed: ("Allowed an edit by ", " while you were away")
+                case _ where allowed: ("Allowed ", " while you were away")
                 // They answered it themselves, here or in its session.
-                case allow?: ("You allowed a request of ", "")
-                case _?: ("You said no to a request of ", "")
-                case nil: ("Left a request of ", " for you")
+                case allow?: ("You allowed ", "")
+                case _?: ("You said no to ", "")
+                case nil: ("Left ", " for you")
                 }
-            return AttributedString(words.0) + name + AttributedString(words.1)
+            // A command is named (four rows read "a request of …" with nothing to tell them apart, 2027-01-01 walk).
+            var what = AttributedString(allowed ? "an edit by " : "a request of ")
+            if let command = decision.about {
+                var code = AttributeContainer()
+                code.inlinePresentationIntent = .code
+                what = AttributedString(command, attributes: code) + AttributedString(" in ")
+            }
+            return AttributedString(words.0) + what + name + AttributedString(words.1)
         }
         guard let chosen = label(decision.chosen, in: decision) else {
             return AttributedString("Couldn’t choose for ") + name
@@ -261,6 +296,13 @@ enum DecisionWords {
         }
         guard let pick = decision.candidates.first(where: { $0.id == decision.pick }) else { return "" }
         if options(of: decision).count == 1 { return "The only one that can be used now." }
+        // A machine picked for its tools may not be the freest one.
+        let lacking = { (option: Components.Schemas.DecisionCandidate) in
+            option.scores?.contains { $0.name == "has_tools" && $0.value == 0 } == true
+        }
+        if decision.kind == machine, !lacking(pick), options(of: decision).contains(where: lacking) {
+            return "It isn’t missing a tool the project needs, and another machine is."
+        }
         return reason(pick, kind: decision.kind)
     }
 
@@ -287,18 +329,34 @@ enum DecisionWords {
             : "Nothing spoke against allowing it once."
     }
 
+    /// The session in which an open permission request is answered, and only there: Decisions shows neither the whole
+    /// command nor the diff or file. A spot check answers no request: its edit is made.
+    static func sessionToAnswerIn(_ decision: CoreDecision) -> String? {
+        decision.kind == permission && decision.open && decision.asked != .spot ? decision.subject : nil
+    }
+
     /// Ainkrad's pick for the request `session` waits on, when it may show: the newest decision about one of its
     /// requests, while nobody answered it. A request put to the person as a decision stays hidden, as in Waiting:
     /// their answer is what checks the pick. So this is a command's.
-    // ponytail: a decision doesn't name its request. Core records one per request under the session's lock, so the
-    // newest one is the open request's; a request Core couldn't record shows the one before while that one is
-    // unanswered. Core would have to send the request's id with the decision to close that.
+    // ponytail: a decision doesn't name its request, only its command (`pick(for:command:in:)` checks that). Core
+    // would have to send the request's id with the decision to name it.
     static func pick(for session: String, in decisions: [CoreDecision]) -> CoreDecision? {
         let newest = decisions.filter { $0.kind == permission && $0.subject == session }.max { $0.at < $1.at }
         guard let newest, newest.answer == nil, !newest.open, newest.level == .suggest, newest.pick != nil else {
             return nil
         }
         return newest
+    }
+
+    /// `pick`, beside the request that shows `command`, only when it is about that request: Core names a command's
+    /// decision by its first line, at most 200 characters (`about`), and a file change's by nothing.
+    static func pick(for session: String, command: String?, in decisions: [CoreDecision]) -> CoreDecision? {
+        let about = command.map { command in
+            var line = command.unicodeScalars.prefix { $0 != "\n" }
+            if line.last == "\r" { line = line.dropLast() }
+            return String(String.UnicodeScalarView(line.prefix(200)))
+        }
+        return pick(for: session, in: decisions).flatMap { $0.about == about ? $0 : nil }
     }
 
     /// A lesson shows once its sentence is loaded: it is never asked about unseen.
@@ -343,6 +401,8 @@ enum DecisionWords {
             switch (kind, score.name) {
             case (machine, "free_slots"): score.value == 1 ? "1 free slot" : "\(score.value) free slots"
             case (machine, "ran_project"): score.value == 1 ? "ran this project" : nil
+            case (machine, "has_memory"): score.value == 1 ? nil : "short of memory"
+            case (machine, "has_tools"): score.value == 1 ? nil : "missing a needed tool"
             case (account, "priority"): "Number \(-score.value) in your order"
             case (model, "fit"):
                 ["Fastest", "Balanced", "Strongest", "Fits a small task"][Int(min(max(score.value, 0), 3))]
@@ -396,6 +456,11 @@ enum DecisionWords {
 
     private static func you(_ decision: CoreDecision) -> String {
         if decision.decider == "human" { return "You asked for \(label(decision.chosen, in: decision) ?? "it")" }
+        // A request left to the person is answered on its card, not here: Ainkrad's pick and their answer are two
+        // things, and "Not asked" beside "You said no" read as one muddled story.
+        if decision.kind == permission, decision.asked == nil, let answer = decision.answer {
+            return answer == allow ? "You allowed it in its session" : "You said no in its session"
+        }
         switch (decision.asked, decision.open) {
         case (.suggest, true): return "You are asked: this type is on Suggest"
         case (.blind, true): return "You are asked: this is a blind check"

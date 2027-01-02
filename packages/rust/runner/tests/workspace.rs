@@ -2,54 +2,20 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 use ainkrad_runner::Error;
-use ainkrad_runner::workspace::{FileDiff, TOO_LARGE, Workspace};
+use ainkrad_runner::workspace::Workspace;
 
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args([
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "init.defaultBranch=main",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
+#[path = "support/repo.rs"]
+mod repo;
+
+use repo::{git, origin};
 
 /// A single-repo session's branch checked out and its branches.
 fn branches(ws: &Workspace, session: &str) -> (Option<String>, Vec<String>) {
     let reply = ws.branches(session).unwrap();
     assert!(reply.repos.is_empty());
     (reply.current, reply.names)
-}
-
-/// An origin with `main` (README) and `dev` (README + dev.txt).
-fn origin(dir: &Path) -> String {
-    fs::create_dir_all(dir).unwrap();
-    git(dir, &["init", "-q"]);
-    fs::write(dir.join("README.md"), "hello\n").unwrap();
-    git(dir, &["add", "."]);
-    git(dir, &["commit", "-qm", "first"]);
-    git(dir, &["checkout", "-qb", "dev"]);
-    fs::write(dir.join("dev.txt"), "dev\n").unwrap();
-    git(dir, &["add", "."]);
-    git(dir, &["commit", "-qm", "dev"]);
-    git(dir, &["checkout", "-q", "main"]);
-    dir.to_string_lossy().into_owned()
 }
 
 #[test]
@@ -102,7 +68,7 @@ fn a_session_gets_its_own_branch_and_later_ones_see_new_commits() {
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("The repo has no branch `master`: check the project's default branch."),
+        error.contains("has no branch `master`: check the base branch in Project Settings."),
         "{error}"
     );
     assert!(!workspace.worktree("ses_4").exists());
@@ -142,64 +108,22 @@ fn bad_names_and_unreachable_repos_say_so() {
 }
 
 #[test]
-fn the_diff_has_commits_edits_and_new_files() {
+fn a_push_github_refuses_for_a_workflow_file_says_so() {
     let tmp = tempfile::tempdir().unwrap();
     let url = origin(&tmp.path().join("origin"));
-    let workspace = Workspace::at(tmp.path().join("machine"));
-    let work = workspace
-        .prepare("ses_1", Some(&url), Some("ainkrad/fix-it"), "HEAD")
+    let hook = tmp.path().join("origin/.git/hooks/pre-receive");
+    let said = "refusing to allow a GitHub App to create or update workflow `.github/workflows/ci.yml` \
+                without `workflows` permission";
+    fs::write(&hook, format!("#!/bin/sh\necho '{said}' >&2\nexit 1\n")).unwrap();
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let ws = Workspace::at(tmp.path().join("state"));
+    ws.prepare("ses_1", Some(&url), Some("ainkrad/ci"), "main")
         .unwrap();
-    assert_eq!(workspace.diff("ses_1", None).unwrap(), vec![]);
-
-    fs::write(work.join("committed.txt"), "one\n").unwrap();
-    git(&work, &["add", "committed.txt"]);
-    git(&work, &["commit", "-qm", "add a file"]);
-    fs::write(work.join("README.md"), "changed\n").unwrap();
-    fs::write(work.join("new.txt"), "brand new\n").unwrap();
-    // Origin moving on doesn't put its commits in the session's diff.
-    fs::write(tmp.path().join("origin/other.txt"), "x\n").unwrap();
-    git(&tmp.path().join("origin"), &["add", "."]);
-    git(&tmp.path().join("origin"), &["commit", "-qm", "elsewhere"]);
-    workspace
-        .prepare("ses_2", Some(&url), Some("ainkrad/second"), "HEAD")
-        .unwrap();
-
-    let files = workspace.diff("ses_1", None).unwrap();
-    let summary: Vec<(&str, &str)> = files
-        .iter()
-        .map(|f| (f.path.as_str(), f.status.as_str()))
-        .collect();
-    assert_eq!(
-        summary,
-        [
-            ("README.md", "modified"),
-            ("committed.txt", "added"),
-            ("new.txt", "added")
-        ]
+    let refused = ws.push("ses_1", None, None, "x", &Default::default());
+    assert!(
+        matches!(refused, Err(Error::WorkflowRefused)),
+        "{refused:?}"
     );
-    assert!(files[0].patch.contains("-hello\n+changed"));
-    assert!(files[2].patch.contains("+brand new"));
-}
-
-#[test]
-fn a_huge_diff_keeps_the_list_and_drops_only_patches_that_dont_fit() {
-    let tmp = tempfile::tempdir().unwrap();
-    let url = origin(&tmp.path().join("origin"));
-    let workspace = Workspace::at(tmp.path().join("machine"));
-    let work = workspace
-        .prepare("ses_1", Some(&url), Some("ainkrad/big"), "HEAD")
-        .unwrap();
-    let line = "x".repeat(99) + "\n";
-    fs::write(work.join("a-big.txt"), line.repeat(15_000)).unwrap();
-    fs::write(work.join("b-big.txt"), line.repeat(15_000)).unwrap();
-    fs::write(work.join("c-small.txt"), "small\n").unwrap();
-    let files = workspace.diff("ses_1", None).unwrap();
-    assert_eq!(files.len(), 3);
-    let shown: Vec<bool> = files
-        .iter()
-        .map(|f: &FileDiff| f.patch != TOO_LARGE)
-        .collect();
-    assert_eq!(shown, [true, false, true]);
 }
 
 #[test]
@@ -480,9 +404,9 @@ fn a_checkpoint_puts_the_files_back_and_keeps_the_commits() {
 }
 
 #[test]
-fn an_empty_repo_says_to_push_a_first_commit() {
+fn an_empty_repo_is_named_and_says_to_create_its_first_commit() {
     let tmp = tempfile::tempdir().unwrap();
-    let bare = tmp.path().join("empty.git");
+    let bare = tmp.path().join("example/empty.git");
     git(
         tmp.path(),
         &["init", "--quiet", "--bare", bare.to_str().unwrap()],
@@ -494,7 +418,10 @@ fn an_empty_repo_says_to_push_a_first_commit() {
             .prepare("ses_1", bare.to_str(), Some("ainkrad/x"), base)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("push a first commit"), "{base}: {error}");
+        assert!(
+            error.contains("example/empty has no commits yet. Create its first commit"),
+            "{base}: {error}"
+        );
     }
     assert!(!workspace.worktree("ses_1").exists());
 }

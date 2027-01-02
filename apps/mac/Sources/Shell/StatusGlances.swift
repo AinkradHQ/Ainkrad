@@ -67,8 +67,7 @@ struct CoreGlance: View {
                 UpdateBlock(update: update)
                 GlanceButton("Open Updates", symbol: "arrow.down.circle") {
                     shell.openMenu = nil
-                    shell.settings.open(.general, tab: .updates)
-                    if !shell.settingsOpen { shell.go(.settings) }
+                    shell.showSettings(.general, tab: .updates)
                 }
             }
         }

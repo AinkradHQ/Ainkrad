@@ -51,7 +51,7 @@ impl Workspace {
             }
             return Ok(work);
         }
-        require_base(&repo, base)?;
+        require_base(&repo, url, base)?;
         let branch = if base == "HEAD" {
             let head = git(
                 &repo,

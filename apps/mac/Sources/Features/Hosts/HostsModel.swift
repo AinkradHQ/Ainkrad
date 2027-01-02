@@ -14,6 +14,8 @@ final class HostsModel {
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Shows a terminal for a host in Terminals (a connect, a recent session); set by the app.
     @ObservationIgnored var openTerminal: (String) -> Void = { _ in }
+    /// The grid a connect's terminal starts at; set by the app to what Terminals' screen will give it.
+    @ObservationIgnored var openingSize: () -> (cols: Int, rows: Int) = { TerminalMetrics.openSize }
     /// Opens a shell on a machine and types a command in it (Install on Host…); set by the app.
     @ObservationIgnored var runInTerminal: (_ command: String, _ machineID: String, _ title: String) -> Void = {
         _, _, _ in
@@ -47,6 +49,7 @@ final class HostsModel {
     @ObservationIgnored private var answeredAddHost = 0
     @ObservationIgnored private var updates: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var noteSaves: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var attempts: [String: Task<Void, Never>] = [:]
 
     init(stores: CoreStores, source: any HostsSource, defaults: UserDefaults = .standard) {
         self.stores = stores
@@ -175,24 +178,49 @@ final class HostsModel {
             return
         }
         connecting.insert(host.id)
-        Task {
-            defer { connecting.remove(host.id) }
+        attempts[host.id] = Task {
+            // A cancelled attempt is already off `connecting`, which may hold the next one by now.
+            defer { if !Task.isCancelled { connecting.remove(host.id) } }
             do throws(CoreError) {
                 // A host the machine doesn't know yet: the card first, not ssh's yes/no prompt in the terminal
                 // (2026-12-26).
                 let keys = try await source.hostKeys(host.id, from: machine.id, trust: [])
+                guard !Task.isCancelled else { return }
                 if !keys.known {
                     fingerprints = FingerprintAsk(
                         host: host.id, name: host.name, machine: machine.id, machineName: machine.name, keys: keys.keys)
                     return
                 }
-                let size = TerminalMetrics.openSize
-                let terminal = try await source.connect(host.id, from: machine.id, cols: size.cols, rows: size.rows)
+                let size = openingSize()
+                // Its own task: cancelling the request would lose the id of a terminal Core had already opened.
+                let request = Task { () async -> Result<String, CoreError> in
+                    do throws(CoreError) {
+                        return .success(
+                            try await source.connect(host.id, from: machine.id, cols: size.cols, rows: size.rows))
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+                let terminal = try await request.value.get()
+                guard !Task.isCancelled else { return end(terminal, to: host.name) }
                 defaults.set(machine.id, forKey: Prefs.hostsMachine.key)
                 quickID = nil
                 openTerminal(terminal)
             } catch {
+                guard !Task.isCancelled else { return }
                 showToast(ToastItem("Unable to connect to \(host.name). \(error.line)", kind: .error))
+            }
+        }
+    }
+
+    /// Ends the ssh session a cancelled connect opened. In its own task: the cancelled one can't ask Core anything.
+    private func end(_ terminal: String, to name: String) {
+        Task {
+            do throws(CoreError) {
+                try await source.endTerminal(terminal)
+            } catch {
+                let words = "Unable to end the cancelled connection to \(name): it is still open in Terminals."
+                showToast(ToastItem("\(words) \(error.line)", kind: .error))
             }
         }
     }
@@ -202,17 +230,26 @@ final class HostsModel {
         guard let ask = fingerprints else { return }
         fingerprints = nil
         connecting.insert(ask.host)
-        Task {
+        attempts[ask.host] = Task {
             do throws(CoreError) {
                 _ = try await source.hostKeys(ask.host, from: ask.machine, trust: ask.keys.map(\.fingerprint))
             } catch {
+                guard !Task.isCancelled else { return }
                 connecting.remove(ask.host)
                 showToast(ToastItem("Unable to trust \(ask.name). \(error.line)", kind: .error))
                 return
             }
+            guard !Task.isCancelled else { return }
             connecting.remove(ask.host)
             connect(ask.host, from: ask.machine)
         }
+    }
+
+    /// Cancel beside "Connecting…": nothing opens (a terminal Core had already opened is ended), and no failure is
+    /// said.
+    func cancelConnect(_ id: String) {
+        attempts[id]?.cancel()
+        connecting.remove(id)
     }
 
     /// The machine a page's Connect runs from ("from studio-mac ⌄").

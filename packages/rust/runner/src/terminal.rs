@@ -8,10 +8,10 @@
 //! output is written anywhere else: not to disk, not to the log.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError, mpsc as sync_mpsc};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
@@ -27,16 +27,19 @@ use tokio::sync::mpsc;
 mod command;
 mod exec;
 mod folder;
+mod input;
 pub mod local;
 mod pump;
 mod ring;
 mod session;
 mod startup;
+mod table;
 mod usage;
 
-use command::{pty_error, size};
+use command::{pty_error, size, target};
 use exec::Files;
 use folder::resolve;
+pub(crate) use input::Input;
 use pump::{Cmd, Shared};
 pub(crate) use session::positive;
 use session::{reap, signal_of};
@@ -79,8 +82,7 @@ const WAITING_FRAMES: usize = 1024;
 
 struct Term {
     master: Box<dyn MasterPty + Send>,
-    /// Unbounded, never dropping a keystroke: Core paces its input, and the only other is this computer's own viewer.
-    input: sync_mpsc::Sender<Vec<u8>>,
+    input: Input,
     /// Its ring and the local viewers' feed.
     shared: Arc<Shared>,
     cmds: mpsc::UnboundedSender<Cmd>,
@@ -151,6 +153,14 @@ impl Terminals {
 
     /// Acts on a `term.*` frame from Core. Never blocks: opening runs on its own task.
     pub fn handle(&self, frame: Down) {
+        if let Down::TermCloseIdle {
+            req,
+            term_id,
+            expires_at,
+        } = &frame
+        {
+            return self.close_idle(*req, term_id, *expires_at);
+        }
         let Down::TermOpen(open) = frame else {
             let Some(term_id) = target(&frame) else {
                 return;
@@ -180,7 +190,7 @@ impl Terminals {
     }
 
     /// An open terminal's output and its input, for a viewer on this computer.
-    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, sync_mpsc::Sender<Vec<u8>>)> {
+    pub(crate) fn local(&self, id: &str) -> Option<(Arc<Shared>, Input)> {
         match self.inner.lock().get(&TerminalId::parse(id)?) {
             Some(Slot::Open(term)) => Some((Arc::clone(&term.shared), term.input.clone())),
             _ => None,
@@ -201,17 +211,6 @@ impl Terminals {
     }
 }
 
-/// The terminal a frame is for.
-fn target(frame: &Down) -> Option<&TerminalId> {
-    match frame {
-        Down::TermInput(input) => Some(&input.term_id),
-        Down::TermResize(resize) => Some(&resize.term_id),
-        Down::TermSignal { term_id, .. } | Down::TermClose { term_id } => Some(term_id),
-        Down::TermAttach(attach) => Some(&attach.term_id),
-        _ => None,
-    }
-}
-
 impl Term {
     /// Its program took the terminal over: no line editing (ICANON off).
     fn raw(&self) -> bool {
@@ -224,7 +223,7 @@ impl Term {
     fn apply(&mut self, frame: Down) {
         match frame {
             Down::TermInput(input) => {
-                let _ = self.input.send(input.data);
+                self.input.send(input.data);
             }
             Down::TermResize(resize) => {
                 let (cols, rows) = (resize.cols.max(1), resize.rows.max(1));
@@ -380,6 +379,10 @@ impl Inner {
             for (key, value) in crate::github::env(Some(folder), &exe) {
                 command.env(key, value);
             }
+            // The person's own shell: their scripts may read it. A job's environment never has it.
+            if let Some(token) = crate::github::token(folder) {
+                command.env("GH_TOKEN", token);
+            }
         }
         for (key, value) in startup.into_iter().flat_map(|s| s.env) {
             command.env(key, value);
@@ -399,11 +402,10 @@ impl Inner {
             .and_then(session::positive)
             .ok_or("The shell has no process id.")?;
         let mut reader = pty.master.try_clone_reader().map_err(pty_error)?;
-        let mut writer = pty.master.take_writer().map_err(pty_error)?;
+        let input = Input::start(pty.master.take_writer().map_err(pty_error)?, pid);
 
         let shared = Arc::new(Shared::new());
         let (cmds, cmds_rx) = mpsc::unbounded_channel();
-        let (input, input_rx) = sync_mpsc::channel::<Vec<u8>>();
         let read = Arc::clone(&shared);
         std::thread::spawn(move || {
             let mut chunk = vec![0; 32 * 1024];
@@ -419,23 +421,13 @@ impl Inner {
             read.eof.store(true, Ordering::SeqCst);
             read.wake.notify_one();
         });
-        std::thread::spawn(move || {
-            while let Ok(data) = input_rx.recv() {
-                if writer
-                    .write_all(&data)
-                    .and_then(|()| writer.flush())
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         let reaped = cmds.clone();
         let term_id = open.term_id.clone();
+        let closing = Arc::clone(&input.gate);
         std::thread::spawn(move || {
             // The pty crate's own wait can't tell a signal apart; waitpid can.
             drop(child);
-            let _ = reaped.send(Cmd::Exited(reap(term_id, pid)));
+            let _ = reaped.send(Cmd::Exited(reap(term_id, pid, &closing)));
         });
         if files.is_some() {
             let me = Arc::clone(self);

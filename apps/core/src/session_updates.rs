@@ -61,9 +61,13 @@ pub async fn ingest(
             // row after a missing one isn't stored: the ack says where the machine resends from. A
             // `gap` stands for the rows the machine dropped, `from` to `to`, and takes the seq `to`:
             // it fills the hole when it starts at or before the next seq.
-            for row in rows {
+            for mut row in rows {
                 if row.seq as i64 <= last {
                     continue;
+                }
+                // What the person can always allow is Core's to say, whatever a machine sends.
+                if let Update::Ask(ask) = &mut row.update {
+                    ask.always = permission::kind(ask);
                 }
                 let fills =
                     matches!(row.update, Update::Gap { from, .. } if from as i64 <= last + 1);
@@ -153,6 +157,10 @@ pub async fn ingest(
         }
         if let Err(error) = crate::session_actions::answer_if_allowed(session, asked).await {
             tracing::warn!(session = %id, %error, "couldn't answer an allowed ask");
+        }
+        // The agent may have opened a pull request itself, and a push starts its checks.
+        if said && let Err(error) = crate::session_pulls::follow(&id, true).await {
+            tracing::warn!(session = %id, %error, "couldn't read the session's pull requests");
         }
         // Last: the model reads the new rows, which can take seconds.
         if said {
@@ -275,13 +283,22 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         branches,
         repos,
         focus: _,
+        needs,
     } = snapshot;
     // Its machine has it now, or it ended before any did: what its first prompt carried goes.
     if session.state == State::Starting && state != State::Starting {
         crate::session_attachments::forget(&session.id).await?;
     }
+    // The moment it began working; an ask, a pause or an end clears it.
+    let working_since = match (session.state, state) {
+        (State::Working, State::Working) => session.working_since,
+        (_, State::Working) => Some(laravel::now().timestamp()),
+        _ => None,
+    };
+    let was = session.title.clone();
     update!(session {
         state,
+        working_since,
         title,
         pending_ask,
         usage,
@@ -290,9 +307,11 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         step_call,
         branch,
         branches: laravel::db::Json(branches),
-        repos: laravel::db::Json(repos)
+        repos: laravel::db::Json(repos),
+        needs: needs.and_then(|needs| serde_json::to_value(needs).ok())
     })
     .await?;
+    crate::terminals::follow_session(&session.id, &was, &session.title).await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;
     Ok(())
 }

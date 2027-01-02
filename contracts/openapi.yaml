@@ -359,6 +359,16 @@ paths:
                 name: { type: string }
                 repo_url: { type: [string, "null"], description: "Deprecated: The first repo's URL: changes it, adds it to a project with none, or null removes it" }
                 default_branch: { type: [string, "null"], description: "Deprecated: The first repo's branch. Checked on GitHub like at creation; null, or a new repo_url without it, takes GitHub's default branch" }
+                needs:
+                  type: [array, "null"]
+                  description: "The tools its AI Sessions need, of the ones machines look for (422 for another); null follows what the repos say again"
+                  items: { type: string }
+                needs_own: { type: boolean, description: "false follows what the repos say again, like needs: null; for a client whose JSON leaves a null out" }
+                base_branch: { type: [string, "null"], maxLength: 255, description: "The project's base branch, checked on GitHub in each repo without its own (422, naming the repo, if one lacks it); \"\" (or null) goes back to each repo's default" }
+                branch_prefix: { type: [string, "null"], maxLength: 40, description: "Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). \"\" (or null) is no prefix" }
+                branch_prefix_own: { type: boolean, description: "false takes the prefix of Settings → Projects again" }
+                pr_draft: { type: boolean, description: "Its pull requests open as drafts" }
+                pr_draft_own: { type: boolean, description: "false takes the draft choice of Settings → Projects again" }
       responses:
         "200":
           description: Updated
@@ -465,6 +475,28 @@ paths:
     parameters:
       - { $ref: "#/components/parameters/Id" }
       - { name: repo, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateProjectRepo
+      tags: [Projects]
+      summary: Set or clear a repo's own base branch; appends project.updated
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                base_branch: { type: [string, "null"], maxLength: 255, description: "Checked on GitHub (422 if the repo lacks it); \"\" (or null) follows the project's again, which is checked too; left out changes nothing" }
+            example: { base_branch: main }
+      responses:
+        "200":
+          description: The project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Project" }
+              examples: { project: { $ref: "#/components/examples/Project" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
     delete:
       operationId: removeProjectRepo
       tags: [Projects]
@@ -548,6 +580,34 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: { code: conflict, message: "feat/old-idea is a branch already." } }
         "422": { $ref: "#/components/responses/Invalid" }
+        "502":
+          description: GitHub didn't answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: server_error, message: "GitHub didn't answer. Try again." } }
+
+  /projects/{id}/repos/{repo}/first-commit:
+    parameters:
+      - { $ref: "#/components/parameters/Id" }
+      - { name: repo, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: createProjectRepoFirstCommit
+      tags: [Projects]
+      summary: Make the first commit of a GitHub repo of the project that nobody pushed to
+      description: |
+        A README that names the repo, on the repo's default branch, which GitHub makes with it. AI
+        Sessions and terminals can't start in a repo without a commit (the facts list no branch for
+        it). Refuses a repo that has a branch already: nothing is ever written over.
+      responses:
+        "204": { description: Made }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The repo has commits already, isn't on GitHub, Core has no GitHub login, or GitHub can't see the repo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: { code: conflict, message: "demo-web has commits already." } }
         "502":
           description: GitHub didn't answer
           content:
@@ -957,6 +1017,7 @@ paths:
                     private: { type: boolean }
                     language: { type: string, description: "Its main language, when GitHub knows one" }
                     pushed_at: { type: string, format: date-time, description: "When it was last pushed to" }
+                    size: { type: integer, minimum: 0, description: "Its size on GitHub in kilobytes: 0 for a repo nobody pushed to (GitHub counts it within the hour after a first push)" }
               example: [{ full_name: "example/demo", clone_url: "https://github.com/example/demo.git", default_branch: main, private: true, language: Swift, pushed_at: "2026-12-12T09:30:00Z" }]
         "409": { description: "No GitHub connection, or GitHub refused every one. A connection GitHub refuses is skipped and marked expired (github.updated), and the others still answer" }
         "502": { description: "GitHub didn't answer" }
@@ -1030,14 +1091,14 @@ paths:
                 mode: { type: string }
                 model: { type: string, description: "One of the models the agent offers. Left out: Auto. Core decides (kind `session.model`): at watch the agent's own default, above it the strongest model the agent offers, or a faster one for a small task of a kind that went well on one (five such sessions in a row that are on a faster model and finished a turn by themselves, since the last one that got stuck). A session on Auto whose last three steps failed is moved to a stronger model once that kind acts. A model the person chose (here, by answering the decision, or later with `/sessions/{id}/config`) is never moved: that it got stuck is only recorded" }
                 login_id: { type: string, description: "Pin one of the agent's accounts (LoginInfo.id); a pinned session never switches. Left out: the agent's first usable account, switching to the next when it hits a limit" }
-                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
+                branch_prefix: { type: string, maxLength: 40, example: "ahmed/", description: "Put before every branch name the session's agent makes, like `ahmed/`. Trimmed; must be safe to start a git branch name, with no backticks (422 otherwise). A project's own branch_prefix takes its place. Ignored when `branch` is given or the project has no repo: no branch is made for the session then" }
                 allow:
                   type: array
                   items: { type: string, enum: [read, edit, execute] }
                   description: "Lanes of tool kinds Core allows without asking: read covers the ACP kinds read, search and fetch; edit covers edit, delete and move; execute covers execute. An ask whose tool_call kind is in an allowed lane is answered at once with its allow_once option, recorded as a normal answer. Other kinds (think, switch_mode, other) still ask. Empty or left out: everything asks"
                 focus:
                   type: object
-                  description: "What the work is about (\"Start from here\"). The agent is told the repo; the branch and pull request are kept for later clients"
+                  description: "What the work is about (\"Start from here\"). The agent is told the repo. With `branch`, a branch origin already has (a pull request's, or any other than the repo's default one), the session's folder of that repo starts on it and the agent goes on with it, instead of starting from the default branch and making its own. While a live session of the project is on that branch, the new one starts from the default branch, as without `branch`. Once a turn ends, Core ties the branch's open pull request to the session. `pr` is kept for the clients"
                   required: [repo]
                   properties:
                     repo: { type: string, description: "One of the project's repos, by name (422 otherwise)" }
@@ -1105,9 +1166,10 @@ paths:
       tags: [Sessions]
       summary: Push one of the session's branches, then open its pull request on that repo's GitHub (or return the open one)
       description: |
-        On the branch checked out, what is left uncommitted is committed first. The pull request's
-        title is the branch's last commit. A session across repos needs `repo` (422 without it, or
-        with one it doesn't have).
+        On the branch checked out, what is left uncommitted is committed first. Left out, the pull
+        request's title is the branch's last commit, its description what its commits and the task
+        say, and its base the branch it grew from. A session across repos needs `repo` (422 without
+        it, or with one it doesn't have).
       requestBody:
         required: false
         content:
@@ -1117,7 +1179,10 @@ paths:
               properties:
                 repo: { type: string, description: "Which of its repos, by name; required across repos" }
                 branch: { type: string, description: "One of its branches in that repo; the one checked out when left out. In a worktree with no branch yet, the name for a new one" }
-                draft: { type: boolean, default: false, description: "Open it as a draft" }
+                draft: { type: boolean, description: "Open it as a draft. Left out: the project's pr_draft, else ready for review" }
+                title: { type: string, maxLength: 256, description: "Its title, as the person wrote it before it opens" }
+                body: { type: string, maxLength: 65536, description: "Its description (markdown), as the person wrote it" }
+                base: { type: string, maxLength: 255, description: "The branch it goes into" }
                 reviewers:
                   type: array
                   maxItems: 15
@@ -1134,6 +1199,49 @@ paths:
         "422": { $ref: "#/components/responses/Invalid" }
         "502": { description: "GitHub refused or didn't answer" }
         "503": { $ref: "#/components/responses/RunnerOffline" }
+    get:
+      operationId: getSessionPullRequest
+      tags: [Sessions]
+      summary: The words of a pull request the session opened, as GitHub has them now
+      parameters:
+        - { name: repo, in: query, schema: { type: string }, description: "Which of its repos, by name; needed when its branches are in more than one" }
+        - { name: branch, in: query, schema: { type: string }, description: "One of its branches with a pull request; the one checked out when left out" }
+      responses:
+        "200":
+          description: The pull request's title, description and whether it is a draft
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequestText" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "That branch has no pull request, or GitHub isn't connected" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub refused or didn't answer" }
+    patch:
+      operationId: updateSessionPullRequest
+      tags: [Sessions]
+      summary: Change a pull request's title or description on GitHub, or mark a draft ready for review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repo: { type: string, description: "Which of its repos, by name" }
+                branch: { type: string, description: "One of its branches with a pull request; the one checked out when left out" }
+                title: { type: string, minLength: 1, maxLength: 256 }
+                body: { type: string, maxLength: 65536 }
+                ready: { type: boolean, description: "True takes it out of draft. A pull request can't be made a draft again from here" }
+      responses:
+        "200":
+          description: The pull request as GitHub has it after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PullRequestText" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: "That branch has no pull request, or GitHub isn't connected" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "502": { description: "GitHub refused or didn't answer" }
 
   /sessions/{id}/branch:
     parameters: [{ $ref: "#/components/parameters/Id" }]
@@ -1539,6 +1647,25 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Terminal" }
         "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /terminals/{id}/end-if-idle:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: endIdleTerminal
+      tags: [Terminals]
+      summary: End a terminal only if its shell is idle right now
+      description: |
+        Core asks the machine, which ends the session only when nothing but the idle shell is in it (no
+        command, background or paused job, and nothing it couldn't read). `state: ended` in the answer
+        says it ended; any other state says it was kept: it is busy, the machine is offline, didn't
+        answer in a few seconds or is too old to be asked. An ended terminal is answered as it is.
+      responses:
+        "200":
+          description: The terminal, ended or kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   /terminals/{id}/signal:
@@ -2544,7 +2671,8 @@ paths:
       summary: Save a memory; sessions started from now on are told it
       description: |
         `body` becomes one line and its secrets are masked before it is stored. With no `project_id` it is for
-        every project. A prompt that is nothing but one line, "remember: …" (also "remember this: …";
+        every project. With `note` it is the project's note, how the project works: it keeps its lines, may
+        hold 3000 characters, needs a `project_id`, and a project has one (a second is a 409). A prompt that is nothing but one line, "remember: …" (also "remember this: …";
         "remember everywhere: …" for every project), saves a rule the same way: only a prompt sent through Core,
         from the words the person typed, never from what they pasted, and once for each time it was sent. A
         memory that says the same for the same place (whatever its case or last full stop) is not kept twice:
@@ -2559,13 +2687,14 @@ paths:
               type: object
               required: [body]
               properties:
-                body: { type: string, minLength: 1, maxLength: 500 }
+                body: { type: string, minLength: 1, maxLength: 3000, description: "At most 500 characters unless it is a note" }
                 kind: { $ref: "#/components/schemas/MemoryKind" }
                 project_id: { type: string }
                 why: { type: string, maxLength: 500 }
                 via: { type: string, enum: [app, cli], default: app }
                 session_id: { type: string, description: "The AI Session of the prompt it is saved from (a line of `GET /brain/record`), with `seq`: the memory's `source`" }
                 seq: { type: integer, format: int64, minimum: 1, description: "With `session_id`: both or neither" }
+                note: { type: boolean, default: false, description: "Save it as the project's note" }
             example: { body: "Use merge commits; never squash.", why: "Squashing lost history." }
       responses:
         "201":
@@ -2585,7 +2714,8 @@ paths:
       tags: [Brain]
       summary: Change a memory; only the fields sent change
       description: |
-        The memory keeps its id; what it said before is kept in its `history`. `project_id` "" (or null) makes
+        The memory keeps its id; what it said before is kept in its `history`. A project's note keeps its lines
+        and stays with its project (422 for another). `project_id` "" (or null) makes
         it for every project; `why` "" (or null) takes the reason away. A change that changes nothing is a 422; one
         that would say what another memory for the same place says is a 409.
       requestBody:
@@ -2595,7 +2725,7 @@ paths:
             schema:
               type: object
               properties:
-                body: { type: string, minLength: 1, maxLength: 500 }
+                body: { type: string, minLength: 1, maxLength: 3000, description: "At most 500 characters unless it is a note" }
                 kind: { $ref: "#/components/schemas/MemoryKind" }
                 project_id: { type: [string, "null"], description: "A live project; \"\" (or null) for every project. Clients whose generated code drops a null send \"\"" }
                 why: { type: [string, "null"], maxLength: 500 }
@@ -2760,11 +2890,13 @@ paths:
       description: |
         The memories for every project, then those of `project`, as the lines the agent reads, under a short
         introduction. The machine puts it in front of the first prompt of a new session; it is never part of the
-        session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last.
+        session's history. A page holds about `page` words: memories past it are `left_out`, a project's own last. The project's
+        note is always told and counted apart (`note_words`); its own limit is its length.
         A memory that needs a recheck is told with the date of its words and the file that changed. A memory for
         every project is left out for the project that has one told in its place (`instead_of`).
       parameters:
         - { name: project, in: query, description: "The project the session would start in. Without it, or with one Core doesn't know, the page holds the memories for every project only", schema: { type: string } }
+        - { name: branch_prefix, in: query, description: "The prefix the app would send with that session, shown in `rules` unless the project has its own", schema: { type: string, maxLength: 40 } }
       responses:
         "200":
           description: OK
@@ -2989,6 +3121,7 @@ paths:
                 away_after: { type: integer, minimum: 0, maximum: 1440, description: "Minutes; 0: an app never turns Away on" }
                 away_edits: { type: boolean }
                 away_stop: { type: integer, minimum: 1, maximum: 20 }
+                target: { type: integer, minimum: 80, maximum: 95, description: "95, 90 or 80. A kind that acts on less goes back to suggesting; none starts acting by itself" }
       responses:
         "200":
           description: Changed
@@ -2996,6 +3129,66 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Autonomy" }
         "422": { $ref: "#/components/responses/Invalid" }
+
+  /permission-rules:
+    get:
+      operationId: listPermissionRules
+      tags: [Sessions]
+      summary: The commands the person always allows, per project
+      description: |
+        The person's own standing answers, made from a request ("Always allow `gh pr merge --squash` in this
+        project"). A rule covers a command word for word: only the number of a pull request, an issue or a run
+        (`gh pr merge 12`) and the text of a commit's message or a pull request's title and body may differ. A session's request for such a command, in the rule's project,
+        is answered with its allow-once option at once, in every mode: its answer row carries `rule`. Nothing else
+        is ever covered: not a bundle of commands, a pipe or a redirect, not a command with any other quoted
+        word, one given another folder to run in or a path outside the session's folder, and never an edit. Once
+        a session took in text from outside its folder, no rule answers it.
+      responses:
+        "200":
+          description: OK, by project, newest first
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/PermissionRule" } }
+    post:
+      operationId: createPermissionRule
+      tags: [Sessions]
+      summary: Always allow a kind of command in a project
+      description: |
+        With `session_id` and `ask_id`: the session's open request is allowed once, and its kind (the request's
+        `always`) is allowed in the session's project from then on. With `project_id` and `kind`: puts a removed
+        rule back. A rule that already exists is returned as it is. Says `permission_rules.changed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                session_id: { type: string }
+                ask_id: { type: string }
+                project_id: { type: string }
+                kind: { type: string, maxLength: 200 }
+      responses:
+        "201":
+          description: Kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionRule" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+        "503": { $ref: "#/components/responses/RunnerOffline" }
+
+  /permission-rules/{id}:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    delete:
+      operationId: deletePermissionRule
+      tags: [Sessions]
+      summary: Stop always allowing it
+      description: "Commands of its kind ask again. Says `permission_rules.changed`."
+      responses:
+        "204": { description: Removed }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /deciders:
     get:
@@ -3265,6 +3458,19 @@ components:
           type: array
           description: "Its repos, first to last. Core always sends it; events stored before projects held several lack it"
           items: { $ref: "#/components/schemas/ProjectRepo" }
+        needs:
+          type: array
+          description: "The tools its AI Sessions need, by command (git, gh, go, node, pnpm, cargo, python3, swift, docker, make): the person's own list when needs_own, else needs_read. The machine pick prefers a machine that has them all"
+          items: { type: string }
+        needs_read:
+          type: array
+          description: "What its repos' languages say it needs, as last read with GET /projects/{id}/facts"
+          items: { type: string }
+        needs_own: { type: boolean, description: "The person set needs themself, so it no longer follows the repos" }
+        base_branch: { type: string, description: "The branch new work starts from and pull requests target, in every repo without its own; left out while each repo uses its own default" }
+        branch_prefix: { type: string, description: "AI Sessions are told to start new branch names with it. \"\": no prefix. Left out while the app starting a session sends its own (Settings → Projects)" }
+        pr_draft: { type: boolean, description: "Its pull requests open as drafts unless the request says otherwise; left out while the app's own choice (Settings → Projects) applies" }
+        base: { type: string, description: "The first repo's base: the branch new work starts from and pull requests target there; left out while nothing says" }
     ProjectRepo:
       type: object
       required: [id, name, repo_url, default_branch, position]
@@ -3272,8 +3478,10 @@ components:
         id: { type: string }
         name: { type: string, description: "Short and unique in the project, like api" }
         repo_url: { type: string }
-        default_branch: { type: [string, "null"], description: "The branch sessions start from; the repo's default when null" }
+        default_branch: { type: [string, "null"], description: "The repo's own default branch, as GitHub or whoever added it said; not where work starts when a base_branch is set (see base)" }
         position: { type: integer, description: "Its place in the project, from 0" }
+        base_branch: { type: string, description: "The base branch set for this repo alone; left out while it follows the project's" }
+        base: { type: string, description: "The base in force: the repo's base_branch, else the project's, else default_branch. Sessions start from it and pull requests target it; left out while nothing says" }
     NewProjectRepo:
       type: object
       required: [url]
@@ -3281,6 +3489,7 @@ components:
         url: { type: string, description: "https://, ssh:// or git@" }
         name: { type: string, description: "Letters, digits, ., _ and -; the last part of the URL without .git when left out" }
         default_branch: { type: string, description: "On a https://github.com repo with a GitHub login on Core: filled from GitHub when left out, and checked there (422 if the repo lacks it)" }
+        base_branch: { type: string, maxLength: 255, description: "The repo's own base branch, as an undone removal sends it back" }
     ProjectFacts:
       type: object
       required: [repos, fetched_at]
@@ -3318,6 +3527,9 @@ components:
               author: { type: [string, "null"] }
               created_at: { type: string, format: date-time }
               draft: { type: boolean }
+              base: { type: string, description: "The branch it goes into; left out by a Core older than 0.1.5" }
+              from_fork: { type: boolean, description: "Its branch lives in a fork, not in this repo; left out when it doesn't" }
+              checks: { $ref: "#/components/schemas/Checks" }
         branches:
           type: array
           description: Most recently committed to first
@@ -3328,6 +3540,7 @@ components:
               name: { type: string }
               last_commit_at: { type: [string, "null"], format: date-time }
               in_session: { type: boolean, description: "A live AI Session of the project has it, so it can't be deleted" }
+              ahead: { type: integer, minimum: 0, description: "The commits that exist only on it, not on the repo's default branch: what deleting it would lose. Left out for a branch with a pull request, open or merged, and when GitHub didn't say" }
         merged_pull_requests:
           type: array
           description: The most recently merged (up to 30), newest first; for the timeline's pr_merged
@@ -3399,6 +3612,12 @@ components:
           type: array
           description: The models it offers; a new session starts with the first. Missing when unknown.
           items: { $ref: "#/components/schemas/Choice" }
+        asks:
+          type: boolean
+          description: >-
+            Whether it asks before it edits files or runs commands, when the machine can tell: it offers modes, or
+            its own ask setting is on there (the machine turns OpenCode's on). false: it is started to run without
+            asking, and clients label it Bypass. Left out when the machine can't tell.
     Attachments:
       type: array
       maxItems: 4
@@ -3440,6 +3659,9 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time }
         slots: { type: integer, description: "How many sessions it runs at once, from its last hello" }
         memory_mb: { type: integer, description: "Its memory in MB, from its last hello; older machines leave it out" }
+        tools: { type: array, items: { type: string }, description: "The command-line tools an AI Session finds on its PATH there, of the ones the machine looks for (git, gh, go, node, pnpm, cargo, python3, swift, docker, make; machines before 0.1.5 only git and gh), from its last hello; older machines leave it out. Without gh, AI Sessions there open no pull request and read no CI" }
+        free_memory_mb: { type: integer, minimum: 0, description: "The memory a new process could still get there, in MB, from its last heartbeat (every 20 seconds while online); older machines leave it out" }
+        low_memory: { type: boolean, description: "It is short of memory right now (macOS reports memory pressure; Linux has under a tenth of its memory left): AI Sessions there get slow, and Core gives new ones to another machine when it can. Left out when false" }
         outdated: { type: boolean, description: "Its API is older than Core's: no new AI Sessions start there until it updates" }
         update: { $ref: "#/components/schemas/MachineUpdate" }
     MachineUpdate:
@@ -3502,7 +3724,8 @@ components:
       type: string
       enum: [starting, working, waiting, asking, interrupted, ended, failed]
       description: |
-        working: a turn is running. waiting: the turn ended, ready for a prompt. asking: a
+        working: a turn is running, or work the agent left running goes on (a command in the background, a
+        turn it started itself). waiting: nothing of it runs, ready for a prompt (see `needs`). asking: a
         permission request is open. interrupted: the machine restarted mid-turn; a prompt resumes
         it. failed: the agent could not start (see `error`).
     Session:
@@ -3560,15 +3783,58 @@ components:
           description: >-
             Put away: lists leave it out, search still finds it. Core always sends it; events stored before it
             existed leave it out, so clients read it as false then.
+        needs:
+          type: object
+          required: [kind, text]
+          description: >-
+            What it needs from the person before it can go on, once it stopped without finishing; left out while it
+            works, asks, or is simply done. question: its answer ended with a question. blocked: it can't go on until
+            something outside it changes (a usage limit, a rejected login, a missing tool). failed: its agent or
+            provider broke. With it, a `waiting` session is not "ready to review".
+          properties:
+            kind: { type: string, enum: [question, blocked, failed] }
+            text: { type: string, description: "One line for the person: the question, what blocks it, or what broke" }
+        working_since: { type: string, format: date-time, description: "Since when it has been working without a pause; left out unless it is working" }
+        github_access:
+          type: string
+          description: >-
+            What its job reaches GitHub with, in a sentence for the person ("GitHub: a one-hour token for harbor-api",
+            or "GitHub: your account. The GitHub App isn't installed on example/demo."); left out unless Core has a
+            GitHub App.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Checks:
+      type: object
+      description: >-
+        What GitHub's checks (CI) say about a pull request's last commit, as Core last read it (after each
+        turn of its session, and every few minutes while it is open). Left out when Core hasn't read it,
+        and once the pull request is merged or closed.
+      required: [state, since]
+      properties:
+        state:
+          type: string
+          enum: [none, running, failed, passed]
+          description: "`none`: no check has started for the commit."
+        since: { type: string, format: date-time, description: "When that last commit was made: how long checks have been running, or how long none has started" }
+    PullRequestText:
+      type: object
+      description: A pull request's own words on GitHub.
+      required: [number, url, title, body, draft]
+      properties:
+        number: { type: integer, example: 12 }
+        url: { type: string, example: "https://github.com/example/demo/pull/12" }
+        title: { type: string, example: "Fix the login redirect" }
+        body: { type: string, description: "Its description (markdown); empty when it has none" }
+        draft: { type: boolean }
     SessionBranch:
       type: object
       required: [name]
       properties:
         repo: { type: string, description: "The repo it is in, by name in the project. Core always sends it for a session on a repo; events stored before sessions spanned repos lack it" }
         name: { type: string, example: "fix/login-redirect" }
-        pr_url: { type: string, description: "The pull request opened from it, once there is one." }
+        pr_url: { type: string, description: "The pull request opened from it, once there is one: by Ainkrad, or by the agent itself (Core finds it on GitHub by the branch after each turn)." }
+        checks: { $ref: "#/components/schemas/Checks" }
+        base: { type: string, example: "release/2", description: "The branch of the repo it grew from, as its machine found it: its changes and its pull request are against this one. Left out while only the session's own base is known" }
     Ask:
       type: object
       required: [ask_id, tool_call, options]
@@ -3582,6 +3848,32 @@ components:
             (git hooks, CI, agent instructions, package and build scripts) or holds secrets, and none reached
             through a symlink. Said by the machine, which knows where the folder is; left out when it isn't
             so, and for a tool whose request doesn't name its file (a patch of several files).
+        runs_inside:
+          type: boolean
+          description: >-
+            A command: it is given the session's own folder to run in, or none. Said by the machine; left out
+            when it isn't so, and by a machine older than this field.
+        parts:
+          type: array
+          description: >-
+            A command made of several (`git status; git switch -c fix/a && ls`): each one, in order, and
+            whether it only reads inside the session's folder. Said by the machine; left out for a single
+            command and for one a shell would read more into (a redirect, a substitution).
+          items:
+            type: object
+            required: [command, reads]
+            properties:
+              command: { type: string }
+              reads: { type: boolean }
+        always:
+          type: string
+          description: >-
+            What a rule for the command would cover (`gh pr merge --squash`: the command word for word,
+            without the number of its pull request, issue or run and without what a commit or a pull
+            request says), when the person can always
+            allow it: `POST /permission-rules`. Said by Core, for one plain command that runs inside the
+            session's folder; never for a bundle, a pipe, a redirect, a program without a subcommand, a
+            quoted word of any other kind, or a path outside the folder.
         options:
           type: array
           items:
@@ -3591,6 +3883,17 @@ components:
               option_id: { type: string }
               name: { type: string }
               kind: { type: string, description: "allow_once, allow_always, reject_once or reject_always" }
+    PermissionRule:
+      type: object
+      required: [id, project_id, kind, used, created_at]
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        kind: { type: string, description: "The command it allows, word for word: `gh pr merge --squash`" }
+        session_id: { type: string, description: "The session whose request it was made from, while that session exists" }
+        used: { type: integer, description: "How many requests it has answered" }
+        used_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
     SessionUpdateRow:
       type: object
       required: [seq, at, kind, data]
@@ -3602,10 +3905,11 @@ components:
           type: object
           description: |
             user: {text, attachments, checkpoint?}: checkpoint snapshots its files just before it. acp: one ACP SessionUpdate, unchanged. ask: {ask_id,
-            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id}.
-            turn_end: {stop_reason, usage?, error?, login_id?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
-            account it ran on). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
-            branches: {current?, names, repos?}: the branches it made, after a turn; across repos, repos: [{repo, current?, names}] instead. gap: {from, to}.
+            tool_call, options: [{option_id, name, kind}]}. answer: {ask_id, option_id, rule?}: rule is the kind of the person's own rule (`GET /permission-rules`) that answered it; without it they answered themselves, or Core did for them.
+            turn_end: {stop_reason, usage?, error?, login_id?, busy?, needs?} (usage = the ACP turn usage, unchanged; stop_reason error with the agent's refusal in error, and login_id the
+            account it ran on; busy: work of its own goes on after the turn, so the session stays working; needs: {kind, text} when its last words ask
+            something of the person or say it is blocked). state: {state, error?, login_id?}: login_id only when the agent itself refused to open or load the session.
+            branches: {current?, names, bases?, repos?}: the branches it made, after a turn, and in bases the branch each grew from; across repos, repos: [{repo, current?, names, bases?}] instead. gap: {from, to}.
             note: {text}: a quiet line for the person, like "Switched to work@example.com".
     Event:
       type: object
@@ -3620,7 +3924,9 @@ components:
             session.update, runner.online, runner.offline, device.created, device.updated, device.revoked,
             github.logged_in (data: GitHubConnection), github.login_failed (data: {reason, id?}),
             github.updated (data: GitHubConnection), github.deleted (data: {id}), session.pr_opened, login.updated (data: LoginInfo, no secret),
-            memory.changed (data: MemoryChanged), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
+            github.session_token (subject: the session; data: {kind: app, repos}, {kind: person or failed, reason} or {kind: none};
+            written when Core makes a new App token for it, or when what it has changes; never a token),
+            memory.changed (data: MemoryChanged), memory.used (data: {session_id}: the session was told memories, at its start or with a prompt; load GET /brain/memories again), suggestion.changed (data: {id}; load GET /brain/suggestions again), deciders.changed (data: {id}; load GET /deciders again), permission_rules.changed (data: {id}; load GET /permission-rules again), decision.made, decision.answered (data: Decision), decision_kind.changed (data: DecisionKind), autonomy.changed (data: Autonomy), login.deleted (data: {id, agent}), login.switched (data: {session_id, agent, from, to, reason, pinned}:
             account ids; reason limit or expired; to null when the session stayed, because it is pinned or
             no other account of the agent is ready), terminal.created, terminal.updated, terminal.exited (data:
             Terminal as stored: never last_line, never a shell's title), terminal.deleted (data: {id}), host.created, host.updated (data: Host), host.deleted (data: {id}),
@@ -3912,6 +4218,7 @@ components:
         at: { type: string, format: date-time }
         device: { type: string, description: "The device that saved it, by name as it was then (an app, a laptop's CLI, a machine)" }
         device_id: { type: string, description: "Absent when that device is gone" }
+        session_id: { type: string, description: "The AI Session that saved it; absent for a person's save, and when it is gone" }
         kind: { type: string, enum: [created, edited, merged, restored], description: "merged: a save Core merged with another device's; restored: an old version put back. Clients show kinds they don't know as edited" }
         title: { type: string }
         words_added: { type: integer, description: "Against the version before" }
@@ -3992,6 +4299,7 @@ components:
         away_after: { type: integer, description: "Minutes without a key or pointer before an app turns Away on; 0: never. 15 until set" }
         away_edits: { type: boolean, description: "Edits inside a session's folder are answered while away; true until set" }
         away_stop: { type: integer, description: "Refusals in a row after which a session's requests all wait for the person; 3 until set" }
+        target: { type: integer, description: "95, 90 or 80. The percent right a kind must be counted on for before it may act; 95 until set. Each kind's `evidence` says the checked decisions that takes (59, 29 or 14). `ask.permission` always needs 95" }
     AwayBy:
       type: string
       enum: [you, idle]
@@ -4126,6 +4434,7 @@ components:
         instead_of: { type: string, description: "What the memory for every project says that its project's sessions are told this one in place of; that one stays for every other project" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, description: "When the person last changed or confirmed it" }
+        note: { type: boolean, description: "It is its project's note: how the project works, on several lines, told to every AI Session there" }
         history:
           type: array
           description: "What it said before each change of its words, newest first; left out when they never changed"
@@ -4191,6 +4500,7 @@ components:
         daily: { type: integer, description: "The most turns a day it is given to word a lesson" }
         picks: { type: integer, description: "The most prompts a day it picks memories for; 0: none" }
         failed: { type: string, description: "Why its last call for a lesson failed, else its last pick, each until one of its kind works" }
+        idle: { type: string, description: "Why no lesson is looked for right now, as a sentence for the person: no writer, a writer with no key that never answered, the kind on Watch, the local model not loaded, or the day's turns used up. Left out while lessons are looked for" }
       example: { address: "https://openrouter.ai/api/v1", model: "anthropic/claude-haiku-5.5", key_set: true, daily: 40, picks: 400 }
     TypedRest:
       type: boolean
@@ -4216,8 +4526,10 @@ components:
         text: { type: string, description: "The notes as the agent reads them" }
         memories: { type: integer, format: int64, description: "The memories in it" }
         left_out: { type: integer, format: int64, description: "Those that didn't fit on the page" }
-        words: { type: integer, format: int64, description: "The words of its memories" }
+        words: { type: integer, format: int64, description: "The words of its memories, the project's note apart" }
         page: { type: integer, format: int64, description: "The most words of memories a page holds" }
+        rules: { type: string, description: "Ainkrad's own rules, word for word as a new session's machine tells its agent: how to branch and commit in the project's repos, to share its plan, to say when it stops short" }
+        note_words: { type: integer, format: int64, description: "The words of the project's note in it; they take none of the page" }
       example: { text: "Notes from Ainkrad, kept for the person you are working for. …\n\nAbout this project:\n- Use pnpm here, never npm.", memories: 1, left_out: 0, words: 5, page: 600 }
     Decision:
       type: object
@@ -4251,6 +4563,7 @@ components:
         open: { type: boolean, description: "It waits for the person's answer" }
         answer: { type: string, description: "What the person answered" }
         right: { type: boolean, description: "Checked: whether the person chose the same as pick. Absent: not checked" }
+        about: { type: string, description: "A session's request to run a command: that command, on one line of at most 200 characters, as its request showed it. Absent for every other decision: a decision's other facts are never sent" }
     LoreSettings:
       type: object
       required: [ai_access]

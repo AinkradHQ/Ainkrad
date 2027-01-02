@@ -7,8 +7,8 @@ use crate::http::handlers::{
     autonomy, backups, brain_memories, brain_record, brain_suggestions, brain_writer,
     decider_tests, deciders, decision_answers, decision_kinds, decisions, devices, events, github,
     health, host_connections, hosts, link, logins, lore_folders, lore_notes, lore_pages,
-    lore_settings, me, pair, project_page, project_repos, projects, runners, session_actions,
-    session_history, sessions, ssh_keys, terminals, updates,
+    lore_settings, me, pair, permission_rules, project_page, project_repos, projects, runners,
+    session_actions, session_history, session_pulls, sessions, ssh_keys, terminals, updates,
 };
 use crate::http::middleware::ai_session;
 
@@ -60,6 +60,9 @@ pub fn routes(route: &mut Router) {
             route.patch("/autonomy", autonomy::update);
             route.get("/decision-kinds", decision_kinds::index);
             route.patch("/decision-kinds/{id}", decision_kinds::update);
+            route.get("/permission-rules", permission_rules::index);
+            route.post("/permission-rules", permission_rules::store);
+            route.delete("/permission-rules/{id}", permission_rules::destroy);
             route.get("/deciders", deciders::index);
             route.post("/deciders", deciders::store);
             route.put("/deciders/{id}", deciders::update);
@@ -98,6 +101,12 @@ pub fn routes(route: &mut Router) {
             route.get("/projects/{project}/timeline", project_page::timeline);
             route.post("/projects/{project}/repos", project_repos::store);
             route
+                .patch(
+                    "/projects/{project}/repos/{project_repo}",
+                    project_repos::update,
+                )
+                .scope_bindings();
+            route
                 .delete(
                     "/projects/{project}/repos/{project_repo}",
                     project_repos::destroy,
@@ -115,6 +124,12 @@ pub fn routes(route: &mut Router) {
                     project_page::store_branch,
                 )
                 .scope_bindings();
+            route
+                .post(
+                    "/projects/{project}/repos/{project_repo}/first-commit",
+                    project_page::store_first_commit,
+                )
+                .scope_bindings();
             route.get("/sessions", sessions::index);
             // Images and files ride base64 in the JSON: the limit follows theirs.
             route
@@ -125,6 +140,8 @@ pub fn routes(route: &mut Router) {
             route.delete("/sessions/{session}", sessions::destroy);
             route.post("/sessions/{session}/restore", sessions::restore);
             route.post("/sessions/{session}/pr", sessions::pr);
+            route.get("/sessions/{session}/pr", session_pulls::show);
+            route.patch("/sessions/{session}/pr", session_pulls::update);
             route.post("/sessions/{session}/branch", sessions::branch);
             route.post("/sessions/{session}/revert", sessions::revert);
             route.post("/sessions/{session}/rewind", sessions::rewind);
@@ -145,6 +162,7 @@ pub fn routes(route: &mut Router) {
             route.get("/terminals/{terminal}", terminals::show);
             route.patch("/terminals/{terminal}", terminals::update);
             route.delete("/terminals/{terminal}", terminals::destroy);
+            route.post("/terminals/{terminal}/end-if-idle", terminals::end_if_idle);
             route.post("/terminals/{terminal}/signal", terminals::signal);
             route
                 .get("/terminals/{terminal}/attach", terminals::attach)

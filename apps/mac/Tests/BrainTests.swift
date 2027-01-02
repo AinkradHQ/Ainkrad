@@ -94,6 +94,9 @@ struct BrainWordsTests: BrainFixtures {
         #expect(BrainWords.use(of: memory("a", .rule, "A.")) == "Not given yet")
         #expect(BrainWords.use(of: memory("a", .rule, "A.", given: 1)) == "Given to 1 session")
         #expect(BrainWords.use(of: memory("a", .rule, "A.", given: 14)) == "Given to 14 sessions")
+        // Told to running sessions with a prompt, before any session started with it: that is a use.
+        #expect(BrainWords.use(of: memory("a", .rule, "A.", matched: 2)) == "Given to 2 sessions, with a prompt")
+        #expect(BrainWords.use(of: memory("a", .rule, "A.", given: 3, matched: 2)) == "Given to 3 sessions")
     }
 
     @Test func aMemoryInDoubtSaysWhatChangedAndOneStoodBySaysHowOften() {
@@ -117,6 +120,21 @@ struct BrainWordsTests: BrainFixtures {
         #expect(used(4) == "Brought up with a prompt in 4 sessions.")
     }
 
+    @Test func aPromptThatOnlyAsksToRememberIsRead() {
+        // The same lines Core's own rule is checked with (`brain/remember.rs`).
+        let pnpm = BrainWords.remembered("remember: use pnpm here, never npm")
+        #expect(pnpm?.everywhere == false && pnpm?.sentence == "use pnpm here, never npm.")
+        let short = BrainWords.remembered(" Please remember everywhere this: short answers first! ")
+        #expect(short?.everywhere == true && short?.sentence == "short answers first!")
+        for task in [
+            "remember to run the tests, then fix the login", "remember: what did we decide about the queue?",
+            "remember: pnpm", "remember: use pnpm here\n\nnow fix the login redirect",
+            "fix the login and remember: use pnpm",
+        ] {
+            #expect(BrainWords.remembered(task) == nil, "\(task)")
+        }
+    }
+
     @Test func kindsHaveThePersonsNames() {
         #expect(
             MemoryKind.allCases.map(BrainWords.plural) == ["Rules", "Preferences", "How-tos", "Decisions", "Facts"])
@@ -126,7 +144,9 @@ struct BrainWordsTests: BrainFixtures {
     @Test func theWeekSaysItsCountAndTheOneBefore() {
         let week = BrainWeek(id: "2026-12-28", typed: 58, repeated: 1)
         #expect(WeekIsland.day("2026-12-28").hasPrefix("28 Dec"))
-        #expect(WeekIsland.words(week, before: nil).hasPrefix("time you said something again, in the week of 28 Dec"))
+        #expect(
+            WeekIsland.words(week, before: nil)
+                .hasPrefix("of 58 prompts said again what an earlier AI Session was told, in the week of 28 Dec"))
         #expect(WeekIsland.words(week, before: week).hasSuffix("1 the week before."))
     }
 }
@@ -180,6 +200,16 @@ struct BrainModelTests: BrainFixtures {
         let model = model()
         #expect(model.saved(hit(4, .typed, "Run the tests in the container")))
         #expect(!model.saved(hit(9, .typed, "Something else")))
+    }
+
+    @Test func whatAToolPrintedComesAfterWhatWasSaid() {
+        let hits = [
+            hit(12, .tool, "npm ERR! the tests fail"), hit(4, .typed, "the tests fail on the host"),
+            hit(20, .file, "tests.md"), hit(6, .agent, "The tests fail because there is no database."),
+        ]
+        let (said, output) = RecordHit.split(hits)
+        #expect(said.map(\.seq) == [4, 6])
+        #expect(output.map(\.seq) == [12, 20])
     }
 
     @Test func theWeeksReadOldestFirst() {
@@ -359,7 +389,11 @@ struct BrainScreenShotsTests: BrainFixtures {
                         About this project:
                         - Run the tests in the container, never on the host. Why: The host has no database.
                         - Target the development branch with every pull request.
-                        """, memories: 11, leftOut: 0, words: 143, page: 600))
+                        """, memories: 11, leftOut: 0, words: 143, page: 600,
+                    rules: "You work in a git worktree that starts detached at origin/main. Before you change files, "
+                        + "create a branch for the change with `git switch -c <name>`. Commit on the branch when a "
+                        + "piece of work is done, with a Conventional Commits message. Never push and never open "
+                        + "pull requests: the person does that from Ainkrad."))
             try await draw(ToldSheet(page: told), model(), "brain-told", width: 900, night: night)
             let draft = MemoryDraft(
                 body: "the tests fail on the host because it has no database", project: "p1", source: search.hits[1])

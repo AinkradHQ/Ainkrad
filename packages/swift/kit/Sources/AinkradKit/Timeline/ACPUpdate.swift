@@ -1,3 +1,6 @@
+import Foundation
+import OpenAPIRuntime
+
 /// The parts of an ACP v1 `SessionUpdate` the thread shows (contracts §Session updates). Fields
 /// are read leniently: an agent may leave any of them out, and a value this build doesn't know
 /// is skipped rather than failing the row.
@@ -90,6 +93,17 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     let output: String?
     /// The command an `execute` step runs, from `rawInput`.
     let command: String?
+    /// What the agent says the step is for, from `rawInput` (Claude Code's `description`, its wait's `reason`).
+    let purpose: String?
+    /// The whole of `rawInput`, as pretty-printed JSON; `nil` while it is empty or when `command` holds it.
+    let input: String?
+    /// What of `rawInput` a permission card shows in no other way: a host, a folder, a switched-off guard; `nil` when
+    /// nothing is left.
+    let unshown: String?
+    /// The address a fetch would read, from `rawInput`.
+    let url: String?
+    /// The folder a command would run in, from `rawInput` (Codex names one with every command).
+    let folder: String?
     /// The plan a "leave plan mode" request carries, from `rawInput` (Claude Code's `ExitPlanMode`).
     let plan: String?
 
@@ -105,9 +119,43 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
         self.diffs = diffs.isEmpty ? nil : diffs
         let text = content.compactMap(\.text)
         output = text.isEmpty ? nil : text.joined(separator: "\n")
-        let input = try? call.decodeIfPresent(RawInput.self, forKey: .rawInput)
-        command = input?.command
-        plan = input?.plan
+        // Each field on its own: a tool's `description` that isn't text must not lose the command.
+        let input = try? call.decodeIfPresent([String: AnyScalar].self, forKey: .rawInput)
+        command = input?["command"]?.string
+        purpose = input?["description"]?.string ?? input?["reason"]?.string
+        plan = input?["plan"]?.string
+        url = input?["url"]?.string
+        // A command says it already, and an agent sends `{}` first and fills it in later.
+        let whole = try? call.decodeIfPresent(OpenAPIValueContainer.self, forKey: .rawInput)
+        self.input = command != nil || input?.isEmpty == true ? nil : Self.text(whole)
+        folder = command == nil ? nil : input?["cwd"]?.string
+        var shown: Set<String> = []
+        // Beside its command, what the agent calls it and how long it may take change nothing a person decides.
+        // Without one, `description` can be the question itself.
+        if command != nil { shown.formUnion(["command", "description", "timeout"]) }
+        if folder != nil { shown.insert("cwd") }
+        if !diffs.isEmpty { shown.formUnion(["file_path", "path", "old_string", "new_string", "content"]) }
+        if plan != nil { shown.formUnion(["plan", "planFilePath"]) }
+        // A fetch's `prompt` is what the agent asks itself about the page.
+        if kind == .fetch, url != nil { shown.formUnion(["url", "prompt"]) }
+        unshown = Self.rest(of: whole, without: shown)
+    }
+
+    private static func rest(of value: OpenAPIValueContainer?, without shown: Set<String>) -> String? {
+        guard var object = value?.value as? [String: (any Sendable)?] else { return text(value) }
+        // A switch left off is the same as none.
+        for off in ["run_in_background", "replace_all"] where (object[off] ?? nil) as? Bool == false {
+            object[off] = nil
+        }
+        object = object.filter { !shown.contains($0.key) }
+        return object.isEmpty ? nil : text(try? OpenAPIValueContainer(unvalidatedValue: object))
+    }
+
+    private static func text(_ value: OpenAPIValueContainer?) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let value, let data = try? encoder.encode(value) else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -115,10 +163,6 @@ struct ToolCallFields: Decodable, Equatable, Sendable {
     }
 
     private struct Location: Decodable { let path: String }
-    private struct RawInput: Decodable {
-        let command: String?
-        let plan: String?
-    }
 
     /// One item of a tool call's `content`: a `diff`, or `content` holding text.
     private struct Content: Decodable {
@@ -150,17 +194,21 @@ struct AskRequest: Decodable, Equatable, Sendable {
     let id: String
     let toolCall: ToolCallFields?
     let options: [SessionTimeline.AskOption]
+    let always: String?
+    let parts: [SessionTimeline.AskPart]
 
     init(from decoder: any Decoder) throws {
         let ask = try decoder.container(keyedBy: CodingKeys.self)
         id = try ask.decode(String.self, forKey: .askID)
         toolCall = try? ask.decodeIfPresent(ToolCallFields.self, forKey: .toolCall)
         options = try ask.decode([SessionTimeline.AskOption].self, forKey: .options)
+        always = try? ask.decodeIfPresent(String.self, forKey: .always)
+        parts = (try? ask.decodeIfPresent([SessionTimeline.AskPart].self, forKey: .parts)) ?? []
     }
 
     private enum CodingKeys: String, CodingKey {
         case askID = "ask_id"
         case toolCall = "tool_call"
-        case options
+        case options, always, parts
     }
 }

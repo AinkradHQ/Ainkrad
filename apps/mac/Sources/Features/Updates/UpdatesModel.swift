@@ -47,6 +47,8 @@ final class UpdatesModel {
     var showingNews = false
     let app: AppUpdater
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
+    /// Says it as a macOS notification while Ainkrad isn't in front; set by the app.
+    @ObservationIgnored var notify: (String) -> Void = { _ in }
     @ObservationIgnored private let stores: CoreStores
     @ObservationIgnored private let connection: () -> CoreConnection?
     @ObservationIgnored private var watch: Task<Void, Never>?
@@ -262,11 +264,13 @@ final class UpdatesModel {
     /// Takes Core's answer: what shows, the notes kept for What's New, and the toast once Core's update is done.
     func remember(_ updates: Updates) {
         let finished = core?.run?.state == .running && updates.run?.state == .done
+        // An update Core ran on its own, with nobody following it here: it only came back on another version.
+        let moved = core.map { $0.current != updates.current && updates.run?.state != .running } ?? false
         core = updates
         // This app's own daily look follows Core's switch, whoever flipped it.
         app.setAutomatic(updates.auto)
         if let available = updates.available { release = available }
-        if finished { announce("Core updated to \(updates.current)") }
+        if finished || moved { announce("Core updated to \(updates.current)") }
     }
 
     private func follow() {
@@ -351,6 +355,7 @@ final class UpdatesModel {
     private func announce(_ message: String) {
         let news: ToastAction? = release.map { _ in .custom("What's New") { [weak self] in self?.showingNews = true } }
         showToast(ToastItem(message, action: news))
+        notify(message)
     }
 
     /// The failure in one line. Core's reason is its server's own output, so Copy Details keeps it; a machine's is

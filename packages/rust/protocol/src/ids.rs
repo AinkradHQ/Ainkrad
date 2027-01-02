@@ -114,6 +114,10 @@ id!(
     SshKeyId, "key"
 );
 id!(
+    /// A kind of command the person always allows: `rul_…`.
+    PermissionRuleId, "rul"
+);
+id!(
     /// One time a host was connected to: `hcn_…`.
     HostConnectionId, "hcn"
 );

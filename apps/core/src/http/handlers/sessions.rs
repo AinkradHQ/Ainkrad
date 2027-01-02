@@ -2,6 +2,7 @@ use ainkrad_protocol::api;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 
+use crate::branch_names::{self, BranchName};
 use crate::http::errors::problem;
 use crate::models::{Device, Kind, Project, Session, State};
 use crate::{session_machine, sessions};
@@ -25,7 +26,7 @@ pub struct NewSession {
     typed: Option<bool>,
     #[validate(exists(Device::id, filter = Device::kind.eq(Kind::Runner) & Device::revoked_at.is_null()).message("Pick a machine that is joined to this Core."))]
     runner_id: Option<String>,
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     branch: Option<String>,
     #[validate(max_length(100))]
     mode: Option<String>,
@@ -65,14 +66,14 @@ impl Allow {
     }
 }
 
-/// Where "Start from here" was: a repo, maybe one of its branches or pull requests. Only the
-/// repo reaches the agent so far; the branch and pull request are taken for the clients that
-/// send them (M2 E3-5 P5).
+/// Where "Start from here" was: a repo, maybe one of its branches or pull requests. The agent
+/// is told the repo, and with a branch its folder of that repo starts on it
+/// (`sessions::NewSession::start`); the pull request is taken for the clients that send it.
 #[laravel::input]
 pub struct Focus {
     #[validate(required, max_length(100))]
     pub repo: String,
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     pub branch: Option<String>,
     #[validate(min_value(1))]
     pub pr: Option<u64>,
@@ -93,10 +94,18 @@ pub struct OpenPr {
     #[validate(max_length(100))]
     pub repo: Option<String>,
     /// Which of its branches; the one checked out when left out. Named, when it has none yet.
-    #[validate(max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(max_length(200), BranchName)]
     pub branch: Option<String>,
-    /// Open it as a draft.
+    /// Open it as a draft; left out, as the project says.
     pub draft: Option<bool>,
+    /// Its title and description, as the person wrote them before it opens.
+    #[validate(max_length(256))]
+    pub title: Option<String>,
+    #[validate(max_length(65536))]
+    pub body: Option<String>,
+    /// The branch it goes into.
+    #[validate(BranchName)]
+    pub base: Option<String>,
     /// GitHub logins, or teams as `org/team`, asked to review it.
     #[validate(bail, max_items(15), each(regex(r"\A[A-Za-z0-9-]{1,39}(/[A-Za-z0-9._-]{1,100})?\z").message("A reviewer is a GitHub login, or a team as org/team.")))]
     pub reviewers: Option<Vec<String>>,
@@ -108,7 +117,7 @@ pub struct NameBranch {
     /// Which of its repos, by name; needed across repos.
     #[validate(max_length(100))]
     pub repo: Option<String>,
-    #[validate(required, max_length(200), not_regex(r"\A-|\s|\.\.").message("A branch name can't start with -, contain spaces or contain .."))]
+    #[validate(required, max_length(200), BranchName)]
     pub name: String,
 }
 
@@ -163,7 +172,10 @@ pub async fn store(
         .find(&input.project_id)
         .await?
         .ok_or_else(|| problem(404, "Project not found."))?;
-    let focus = input.focus.map(|focus| focus.repo);
+    let (focus, start) = match input.focus {
+        Some(focus) => (Some(focus.repo), focus.branch),
+        None => (None, None),
+    };
     if let Some(repo) = &focus
         && !project.repos.iter().any(|r| &r.name == repo)
     {
@@ -173,9 +185,9 @@ pub async fn store(
         (input.branch_prefix.map(|p| p.trim().to_owned())).filter(|p| !p.is_empty());
     if branch_prefix
         .as_deref()
-        .is_some_and(|p| !sessions::branch_prefix_ok(p))
+        .is_some_and(|p| !branch_names::prefix_ok(p))
     {
-        invalid!("branch_prefix" => "Use a prefix git accepts at the start of a branch name, like ahmed/.");
+        invalid!("branch_prefix" => branch_names::BAD_PREFIX);
     }
     let login = match &input.login_id {
         Some(id) => match crate::logins::readable(id).await {
@@ -199,6 +211,7 @@ pub async fn store(
         mode: input.mode,
         model: input.model,
         focus,
+        start,
         branch_prefix,
         login,
         allow: (input.allow.unwrap_or_default().into_iter())
@@ -238,11 +251,21 @@ pub async fn pr(
     session: Session,
     Valid(input): Valid<OpenPr>,
 ) -> laravel::Result<Json<api::Session>> {
-    let reviewers = input.reviewers.unwrap_or_default();
-    let draft = input.draft.unwrap_or(false);
-    let session =
-        session_machine::open_pr(live(session)?, input.repo, input.branch, draft, &reviewers)
-            .await?;
+    let session = live(session)?;
+    let draft = match input.draft {
+        Some(draft) => draft,
+        None => (Project::find(&session.project_id).await?)
+            .and_then(|project| project.pr_draft)
+            .unwrap_or(false),
+    };
+    let choice = session_machine::PrChoice {
+        title: input.title,
+        body: input.body,
+        base: input.base,
+        draft,
+        reviewers: input.reviewers.unwrap_or_default(),
+    };
+    let session = session_machine::open_pr(session, input.repo, input.branch, choice).await?;
     Ok(Json(session.to_api()))
 }
 
@@ -274,7 +297,7 @@ pub async fn restore(mut session: Session) -> laravel::Result<Json<api::Session>
     Ok(Json(session.to_api()))
 }
 
-fn live(session: Session) -> laravel::Result<Session> {
+pub(super) fn live(session: Session) -> laravel::Result<Session> {
     match session.deleted_at {
         None => Ok(session),
         Some(_) => Err(problem(404, "Session not found.")),

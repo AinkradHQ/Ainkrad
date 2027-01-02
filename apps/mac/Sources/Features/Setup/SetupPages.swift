@@ -295,9 +295,17 @@ private struct GuideStepper: View {
 /// The pairing code, large and monospaced, with where to get it.
 private struct CodeField: View {
     @Binding var code: String
+    /// What the field shows. A field keeps its own typed text when its binding reshapes it in the same pass, so the
+    /// shaped code is written back a pass later.
+    @State private var typed = ""
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s1) {
-            CoreTextField("Pairing code", placeholder: "XXXX-XXXX", text: $code, mono: true)
+            CoreTextField("Pairing code", placeholder: "XXXX-XXXX", text: $typed, mono: true)
+                .onAppear { typed = code }
+                .onChange(of: typed) {
+                    code = typed
+                    typed = code
+                }
             Text("On the server, run `sudo ainkrad core pair`.").coreFont(size: MacTextSize.detail)
                 .foregroundStyle(GlassInk.tertiary)
         }

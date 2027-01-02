@@ -94,9 +94,9 @@ struct ReviewFixTests {
     /// #21: provider keys never reach the log either.
     @Test func providerKeysAreRedacted() {
         let text = AppLog.redact(
-            "anthropic sk-ant-api03-AbCdEf123456 openai sk-proj-ZyXw987654321 gh ghp_abcdefgh12345678 pat github_pat_11ABCDEFG"
+            "anthropic sk-ant-api03-AbCdEf123456 openai sk-proj-ZyXw987654321 gh ghp_abcdefgh12345678 app ghs_1_eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiI0MjQyIn0.bm90LXJlYWw pat github_pat_11ABCDEFG"
         )
-        for secret in ["AbCdEf123456", "ZyXw987654321", "abcdefgh12345678", "11ABCDEFG"] {
+        for secret in ["AbCdEf123456", "ZyXw987654321", "abcdefgh12345678", "bm90LXJlYWw", "11ABCDEFG"] {
             #expect(!text.contains(secret))
         }
     }

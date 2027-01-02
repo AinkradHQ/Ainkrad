@@ -1,10 +1,12 @@
 //! AI sessions as the REST API and the event log show them, and the rows of their history.
 
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{DeviceId, LoginId, ProjectId, SessionId};
+use crate::ids::{DeviceId, LoginId, PermissionRuleId, ProjectId, SessionId};
 
 /// Where a session is in its life.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,10 +79,43 @@ pub struct Session {
     /// Why none of its requests is answered for the person any more, away or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answers_stopped: Option<AnswersStopped>,
+    /// What it needs from the person before it can go on, once it stopped without finishing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<Needs>,
+    /// Since when it has been working without a pause; absent unless it is working.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_since: Option<Timestamp>,
+    /// What it reaches GitHub with, in a sentence; absent unless Core has a GitHub App.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_access: Option<String>,
     /// When it started.
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+}
+
+/// Why a session that stopped isn't simply done, in one line for the person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Needs {
+    /// What kind of stop it is.
+    pub kind: NeedsKind,
+    /// The line: its question, what blocks it, or what broke.
+    pub text: String,
+}
+
+/// The ways a session stops without finishing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsKind {
+    /// Its answer ended with a question for the person.
+    Question,
+    /// It can't go on until something outside it changes: a limit, a login, a missing tool.
+    Blocked,
+    /// Its agent or provider broke.
+    Failed,
+    /// A kind this build does not know, kept as sent.
+    #[serde(untagged)]
+    Unknown(String),
 }
 
 /// Why a session's requests all wait for the person.
@@ -121,6 +156,48 @@ pub struct Ask {
     /// the machine can tell: it knows where the folder is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub edits_inside: bool,
+    /// A command: it is given the session's own folder to run in, or none. Only the machine can
+    /// tell.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs_inside: bool,
+    /// A command made of several: each one, in order. Said by the machine; empty for a single
+    /// command and for one a shell would read more into.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<AskPart>,
+    /// The command's kind, when the person can always allow it ([`PermissionRule`]). Said by
+    /// Core, whatever a machine sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub always: Option<String>,
+}
+
+/// One command of a request that runs several.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AskPart {
+    /// Its words.
+    pub command: String,
+    /// It only reads inside the session's folder.
+    pub reads: bool,
+}
+
+/// A kind of command the person always allows in a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRule {
+    /// The rule.
+    pub id: PermissionRuleId,
+    /// The project it holds in.
+    pub project_id: ProjectId,
+    /// The kind of command it allows: `gh run view --log`.
+    pub kind: String,
+    /// The session whose request it was made from, while that session exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
+    /// How many requests it has answered.
+    pub used: u32,
+    /// When it last answered one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_at: Option<Timestamp>,
+    /// When the person made it.
+    pub created_at: Timestamp,
 }
 
 /// One choice of an [`Ask`].
@@ -159,6 +236,29 @@ pub struct SessionBranch {
     /// The pull request opened from it, once there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_url: Option<String>,
+    /// The branch of the repo it grew from, which its pull request targets; left out while only
+    /// the session's own base is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    /// What the checks say about its pull request's last commit; left out until Core read them,
+    /// and once the pull request is merged or closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<super::Checks>,
+}
+
+/// A pull request's own words on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestText {
+    /// Its number in the repo.
+    pub number: u64,
+    /// Its web address.
+    pub url: String,
+    /// Its title.
+    pub title: String,
+    /// Its description (markdown); empty when it has none.
+    pub body: String,
+    /// It is a draft: not yet up for review.
+    pub draft: bool,
 }
 
 /// One repo's branches in a session across repos.
@@ -172,6 +272,9 @@ pub struct RepoBranches {
     /// Every branch the session made in it that still exists, oldest first.
     #[serde(default)]
     pub names: Vec<String>,
+    /// The branch of the repo each of `names` grew from, where the machine could tell.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bases: BTreeMap<String, String>,
 }
 
 /// What a [`SessionUpdateRow`] records: `kind` names the variant and `data` holds its fields.
@@ -199,6 +302,9 @@ pub enum Update {
         ask_id: String,
         /// The option chosen.
         option_id: String,
+        /// The kind of the person's own rule ([`PermissionRule`]) that answered it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rule: Option<String>,
     },
     /// A turn ended.
     TurnEnd {
@@ -215,6 +321,13 @@ pub enum Update {
         /// refusals carry it, so only they can mark an account limited or expired.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         login_id: Option<LoginId>,
+        /// Work of its own goes on after the turn (a command in the background, a turn the agent
+        /// started itself): the session keeps working until the machine says it waits.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        busy: bool,
+        /// What the agent's last words ask of the person, when it stopped with a question or blocked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        needs: Option<Needs>,
     },
     /// The session changed state.
     State {
@@ -235,8 +348,11 @@ pub enum Update {
         current: Option<String>,
         /// Every branch it made that still exists, oldest first.
         names: Vec<String>,
-        /// Per repo, for a session across repos (then `current` and `names` stay empty); left
-        /// out for a single repo.
+        /// The branch of the repo each of `names` grew from, where the machine could tell.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        bases: BTreeMap<String, String>,
+        /// Per repo, for a session across repos (then `current`, `names` and `bases` stay
+        /// empty); left out for a single repo.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         repos: Vec<RepoBranches>,
     },

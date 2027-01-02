@@ -328,3 +328,67 @@ describe('styles', () => {
     document.documentElement.style.setProperty('--fs', '15px')
   })
 })
+
+describe('typed lists', () => {
+  /** A character at a time, as a keyboard sends them; ↩ at every new line. */
+  const type = (text: string) => {
+    for (const ch of text) {
+      if (ch === '\n') {
+        key('Enter')
+        continue
+      }
+      const { from, to } = E.state.selection
+      const plain = () => E.state.tr.insertText(ch, from, to)
+      if (!E.view.someProp('handleTextInput', (f: any) => f(E.view, from, to, ch, plain))) E.view.dispatch(plain())
+    }
+  }
+
+  test('a marker typed on every line makes bullets and to-dos, never words', () => {
+    load('# T\n\nstart\n')
+    caret(at('start') + 'start'.length)
+    type('\n- one\n- two\n- [ ] three\n[x] four\n- five')
+    expect(markdown()).toBe('# T\n\nstart\n\n- one\n- two\n- [ ] three\n- [x] four\n- five\n')
+  })
+})
+
+describe('template placeholders', () => {
+  test('Tab steps through them and typing replaces one', () => {
+    load('# T\n\n- {{first topic}}\n\nOwner {{who}}\n')
+    caret(1)
+    const selected = () => E.state.doc.textBetween(E.state.selection.from, E.state.selection.to)
+    key('Tab')
+    expect(selected()).toBe('{{first topic}}')
+    key('Tab')
+    expect(selected()).toBe('{{who}}')
+    E.view.dispatch(E.state.tr.insertText('Ann'))
+    expect(markdown()).toBe('# T\n\n- {{first topic}}\n\nOwner Ann\n')
+    key('Tab', { shiftKey: true })
+    expect(selected()).toBe('{{first topic}}')
+  })
+
+  test('in a code block Tab is still a tab', () => {
+    load('# T\n\n{{who}}\n\n```\nrun\n```\n')
+    caret(at('run'))
+    key('Tab')
+    expect(markdown()).toBe('# T\n\n{{who}}\n\n```\n\trun\n```\n')
+  })
+
+  test('in a table Tab still moves to the next cell', () => {
+    load('# T\n\n{{who}}\n\n| a | b |\n| --- | --- |\n| c | d |\n')
+    caret(at('c'))
+    key('Tab')
+    expect(E.state.selection.$from.parent.textContent).toBe('d')
+  })
+
+  test('at the start of a list item Tab still indents', () => {
+    load('# T\n\n- {{who}}\n- two\n')
+    caret(at('two'))
+    key('Tab')
+    expect(markdown()).toBe('# T\n\n- {{who}}\n  - two\n')
+  })
+
+  test('braces in inline code are no field', () => {
+    load('# T\n\nWrite `{{ x }}` here\n')
+    expect(document.querySelector('.doc .field')).toBeNull()
+  })
+})

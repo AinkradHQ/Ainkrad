@@ -36,7 +36,8 @@ struct HostPage: View {
             Button("Hosts", systemImage: "chevron.left") { model.back() }
                 .buttonStyle(CoreButtonStyle(.plain))
                 .help("Back to all hosts" + HostKey.back.help)
-            if !host.group.isEmpty {
+            // The default group is named as the app: "Hosts / Hosts" says nothing.
+            if !host.group.isEmpty, host.group != HostDraft.defaultGroup {
                 Text("/ \(host.group)").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.tertiary)
             }
         }
@@ -97,6 +98,11 @@ struct HostPage: View {
                 .environment(\.coreKeycap, HostKey.connect.keys)
                 .frame(maxWidth: width == .narrow ? .infinity : nil)
                 .help("Open an SSH terminal to \(host.name)" + HostKey.connect.help)
+            if model.connecting.contains(host.id) {
+                Button("Cancel") { model.cancelConnect(host.id) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .large))
+                    .help("Stop connecting to \(host.name)")
+            }
             CoreSelect(
                 nil,
                 selection: Binding(get: { model.connectMachine?.id ?? "" }, set: { model.useMachine($0) }),

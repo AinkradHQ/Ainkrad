@@ -2,7 +2,8 @@ import AinkradKit
 import AinkradUI
 import Foundation
 
-/// Renaming, archiving, deleting and restoring a session: each goes to Core and the list follows its answer.
+/// Renaming, archiving, deleting and restoring a session, and taking its changes back: each goes to Core and the
+/// list follows its answer.
 extension SessionsModel {
     /// Renames a session; a blank name keeps the old one.
     func rename(_ id: String, to title: String) async {
@@ -45,12 +46,35 @@ extension SessionsModel {
         }
     }
 
-    private func edit(_ id: String, _ body: Operations.UpdateSession.Input.Body.JsonPayload) async {
+    /// Changes a session on Core and keeps what comes back.
+    func edit(_ id: String, _ body: Operations.UpdateSession.Input.Body.JsonPayload) async {
         await send { core throws(CoreError) in
             let session = try await core.call {
                 try await $0.updateSession(path: .init(id: id), body: .json(body)).ok.body.json
             }
             self.stores.sessions.upsert(session)
         }
+    }
+
+    /// Puts a session's files back as a checkpoint holds them, then reads the changes again.
+    func rewind(_ id: String, to checkpoint: String) async {
+        await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.rewindSession(path: .init(id: id), body: .json(.init(checkpoint: checkpoint))).noContent
+            }
+            self.showToast(ToastItem("Files put back as they were before that message"))
+        }
+        await loadChanges(id)
+    }
+
+    /// Takes one hunk of a session's changes back (in `repo`, across repos), then reads the changes again.
+    func revert(_ id: String, patch: String, repo: String? = nil) async {
+        await send { core throws(CoreError) in
+            _ = try await core.call {
+                try await $0.revertSessionHunk(path: .init(id: id), body: .json(.init(repo: repo, patch: patch)))
+                    .noContent
+            }
+        }
+        await loadChanges(id)
     }
 }

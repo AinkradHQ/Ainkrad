@@ -39,6 +39,15 @@ struct Strip: Equatable, Sendable {
     /// Overview (⌘O): the whole strip zoomed out to fit.
     private(set) var overview = false
 
+    /// A run of Change Width on one window: the columns before it began and after its latest step, so the wrap to the
+    /// narrowest width can put everything back.
+    private struct WidthRun: Equatable, Sendable {
+        let app: AppWindow
+        let start: [Column]
+        let last: [Column]
+    }
+    private var widthRun: WidthRun?
+
     // MARK: Pages
 
     /// Where each column sits: its page (the desktop is page 0) and where it starts on that page, as a share of the
@@ -83,6 +92,15 @@ struct Strip: Equatable, Sendable {
         return columns.indices.filter { places[$0].page == page }
     }
 
+    /// Whether `app`'s window has its screen to itself once it shows (opened if it isn't yet). Focus starts by itself
+    /// only then: beside other windows it would hide the header and the way back (2027-01-01 walk).
+    func isAlone(_ app: AppWindow) -> Bool {
+        if zoomed == app { return true }
+        var shown = self
+        shown.open(app)
+        return shown.tabs == [app]
+    }
+
     // MARK: Opening and closing
 
     /// Shows `app`: the desktop for `.home`; an open window gets the focus; anything else opens on the screen in view
@@ -98,10 +116,14 @@ struct Strip: Equatable, Sendable {
         focused = app
     }
 
-    /// Opens `app` from the window `source`: on a screen that already has two windows, under `source` in its column
-    /// rather than as a third one beside it (Open AI Session from a project, 2026-12-26 his pick); else as `open`.
+    /// Opens `app` from the window `source`: on a screen that has two windows side by side, under `source` in its
+    /// column rather than as a third one beside it (Open AI Session from a project, 2026-12-26 his pick). Where
+    /// `source`'s column is already full, `app` takes the other window's place there and that one moves to the next
+    /// screen. Else as `open`.
     mutating func open(_ app: AppWindow, from source: AppWindow) {
-        if column(of: app) == nil, let i = column(of: source), columns(on: page).count >= 2, canStack(app, onto: i) {
+        if column(of: app) == nil, let i = column(of: source), columns(on: page).count == 2, tabs.count == 2,
+            canStack(app, onto: i)
+        {
             zoomed = nil
             overview = false
             columns[i].apps.append(app)
@@ -126,8 +148,8 @@ struct Strip: Equatable, Sendable {
     }
 
     /// Where a new window goes: split the screen evenly (2, then 3 side by side) while every window there can be that
-    /// narrow; past that, stack it under the focused window when both can share a column; otherwise a new screen at
-    /// 100%, right after the one in view.
+    /// narrow; past that, a new screen at 100%, right after the one in view. Stacking is only by hand: on its own it
+    /// left tiles too short to work in.
     private mutating func place(_ app: AppWindow) {
         let here = columns(on: page)
         let at = here.last.map { $0 + 1 } ?? 0
@@ -136,15 +158,6 @@ struct Strip: Equatable, Sendable {
             for i in here { columns[i].width = share }
             columns.insert(Column(apps: [app], width: share), at: at)
             return
-        }
-        if app.stacks {
-            let candidates = (focused.flatMap(column(of:)).map { [$0] } ?? []) + here
-            if let i = candidates.first(where: { i in
-                columns[i].apps.count < Self.stackLimit && columns[i].apps.allSatisfy(\.stacks)
-            }) {
-                columns[i].apps.append(app)
-                return
-            }
         }
         columns.insert(Column(apps: [app]), at: at)
     }
@@ -221,30 +234,43 @@ struct Strip: Equatable, Sendable {
     // MARK: Width, full screen, overview
 
     /// ⌘R: the focused column's next width, ⅓ → ½ → ⅔ → full → ⅓. Every other screen stays as it is. On its own
-    /// screen the other windows share what is left while they still fit (all of them, else those before it, else those
-    /// after it); the ones that no longer fit move to a screen of their own beside it, sharing it evenly.
+    /// screen the other windows share what is left, as many of them as still fit, in their order; the ones that no
+    /// longer fit move to a screen of their own beside it, sharing it evenly. Wrapping back to the narrowest width puts
+    /// back the arrangement the run of steps began with, while nothing else was arranged in between.
+    // ponytail: any other arranging forgets the run, even one that leaves room on the screen left; remember the
+    // screen's windows instead if that comes up.
     mutating func cycleWidth() {
-        guard let i = focused.flatMap(column(of:)) else { return }
+        guard let app = focused, var i = column(of: app) else { return }
         zoomed = nil
-        let places = places
-        for j in columns.indices where places[j].start == 0 { columns[j].startsScreen = true }
+        let run = widthRun.flatMap { $0.app == app && $0.last == columns ? $0 : nil }
+        let start = run?.start ?? columns
+        defer { widthRun = WidthRun(app: app, start: start, last: columns) }
         let now = Self.widths.firstIndex { abs($0 - columns[i].width) < 0.01 } ?? Self.widths.count - 1
         let width = Self.widths[(now + 1) % Self.widths.count]
+        if run != nil, width == Self.widths[0] {
+            columns = start
+            i = column(of: app) ?? i
+            if abs(columns[i].width - width) < 0.01 { return }
+        }
+        let places = places
+        for j in columns.indices where places[j].start == 0 { columns[j].startsScreen = true }
         columns[i].width = width
         // The screen's windows as they were before the change: a window the change pushed over the edge is still a mate.
         let mates = columns.indices.filter { $0 != i && places[$0].page == places[i].page }
         let before = mates.filter { $0 < i }
         let after = mates.filter { $0 > i }
-        let stay =
-            [mates, before, after].first { group in
-                group.allSatisfy { fits(columns[$0].apps, (1 - width) / Double(group.count)) }
-            } ?? []
+        let nearest = before.reversed() + after
+        let room =
+            (0...nearest.count).reversed().first { count in
+                nearest.prefix(count).allSatisfy { fits(columns[$0].apps, (1 - width) / Double(count)) }
+            } ?? 0
+        let stay = nearest.prefix(room)
         for j in stay { columns[j].width = (1 - width) / Double(stay.count) }
         let leftBehind = before.filter { !stay.contains($0) }
         let movedOn = after.filter { !stay.contains($0) }
         for j in leftBehind { columns[j].width = 1 / Double(leftBehind.count) }
         for j in movedOn { columns[j].width = 1 / Double(movedOn.count) }
-        if !leftBehind.isEmpty { columns[i].startsScreen = true }
+        if !leftBehind.isEmpty { columns[min(stay.min() ?? i, i)].startsScreen = true }
         if let first = movedOn.first { columns[first].startsScreen = true }
     }
 
@@ -277,6 +303,42 @@ struct Strip: Equatable, Sendable {
     }
 
     // MARK: Moving
+
+    /// The windows a change from `before` sent to another screen, so the shell can say so. `stays`: a width change or a
+    /// window opened, else a move of `app`.
+    func pushed(from before: Strip, acting app: AppWindow, stays: Bool) -> [AppWindow] {
+        let was = before.columns.flatMap(\.apps)
+        guard stays else {
+            // A move: the windows that shared a screen, the moved one aside, still should.
+            let rest = was.filter { $0 != app }
+            return rest.filter { window in
+                let first = rest.first { before.screen(of: $0) == before.screen(of: window) } ?? window
+                return screen(of: window) != screen(of: first)
+            }
+        }
+        // Already open: every window whose screen number changed, `app` included.
+        guard before.column(of: app) == nil else { return was.filter { screen(of: $0) != before.screen(of: $0) } }
+        let mates = before.tabs
+        let gone = mates.filter { screen(of: $0) != screen(of: app) }
+        // A new window that none of them share a screen with is the one that went elsewhere.
+        return !mates.isEmpty && gone == mates ? [app] : gone
+    }
+
+    private func screen(of app: AppWindow) -> Int? { column(of: app).map { places[$0].page } }
+
+    /// Undo of a moved window: the windows and the focus go back. The overview stays as it is now, and full screen ends
+    /// only when its window changes screen.
+    mutating func restore(from before: Strip) {
+        let shown = zoomed.flatMap(screen(of:))
+        columns = before.columns
+        focused = before.focused
+        guard let zoomed else { return }
+        if screen(of: zoomed) == shown {
+            focused = zoomed
+        } else {
+            self.zoomed = nil
+        }
+    }
 
     /// Moves `app` into a column of its own at `index` (an index among the columns before the move), on the screen it
     /// is dropped on: the one of the column it lands after, else before.

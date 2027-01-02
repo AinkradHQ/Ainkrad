@@ -25,7 +25,7 @@ struct ProjectCard: View {
                     if let facts {
                         HStack(alignment: .bottom, spacing: Space.s4) {
                             LanguageBar(facts.languages)
-                            Sparkline(weekly: facts.weekly, caption: Self.commits(facts.commitsThisMonth))
+                            Sparkline(weekly: facts.weekly, caption: facts.month)
                         }
                         .padding(.top, Space.s3)
                     }
@@ -90,8 +90,6 @@ struct ProjectCard: View {
         .lineLimit(1)
         .padding(.top, Space.s1 / 2)
     }
-
-    static func commits(_ count: Int) -> String { count == 1 ? "1 commit this month" : "\(count) commits this month" }
 }
 
 /// The live lines over the art (the mockup's `.live`): needs you in amber, working in green, stopped in red; the title,
@@ -113,7 +111,12 @@ private struct LiveLines: View {
             case nil:
                 ForEach(pulse.lines, id: \.sessionID) { live in
                     line {
-                        Text(live.kind.word).fontWeight(.semibold).foregroundStyle(ink(live.kind)).fixedSize()
+                        Text(live.kind.label).fontWeight(.semibold)
+                            .foregroundStyle(
+                                live.kind.needsYou || live.kind == .working
+                                    ? palette.tone(live.kind.tone) : GlassInk.primary
+                            )
+                            .fixedSize()
                         Text(live.title).foregroundStyle(GlassInk.secondary).lineLimit(1).truncationMode(.tail)
                         Spacer(minLength: Space.s2)
                         Text(SessionRow.ago(live.at, now: .now))
@@ -132,15 +135,6 @@ private struct LiveLines: View {
 
     private func line<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         HStack(spacing: Space.s2 - 2) { content() }.frame(height: Space.s5)
-    }
-
-    private func ink(_ kind: ProjectPulse.Line.Kind) -> Color {
-        switch kind {
-        case .needsYou, .interrupted: palette.tone(.caution)
-        case .working: palette.tone(.positive)
-        case .stopped: palette.tone(.critical)
-        case .ready, .done: GlassInk.primary
-        }
     }
 
     /// "Last work 6 days ago", "Last work yesterday".
@@ -176,7 +170,6 @@ private struct RemainderStrip: View {
             switch part {
             case .needsYou: StatusDot(color: GlassInk.amber)
             case .working: StatusDot(color: GlassInk.green)
-            case .stopped: StatusDot(color: GlassInk.red)
             case .ready: StatusDot(color: GlassInk.primary)
             case .doneThisWeek: StatusDot(color: GlassInk.tertiary)
             case .openPullRequests:

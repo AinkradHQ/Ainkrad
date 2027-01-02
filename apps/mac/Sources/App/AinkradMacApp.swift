@@ -82,7 +82,9 @@ struct AinkradMacApp: App {
         }
         #endif
         let sessions = SessionsModel(stores: account.stores) { [account] in account.connection }
-        shell.answerAsk = { [sessions] id, allow in await sessions.answerFromBell(id, allow: allow) }
+        shell.answerAsk = { [sessions] id, request, allow in
+            await sessions.answerFromBell(id, allow: allow, ask: request)
+        }
         sessions.showToast = { [shell] toast in shell.toast = toast }
         let projects = ProjectsModel(stores: account.stores) { [account] in account.connection }
         projects.showToast = { [shell] toast in shell.toast = toast }
@@ -99,12 +101,19 @@ struct AinkradMacApp: App {
             projects.open = id
             shell.go(.projects)
         }
+        sessions.openProjectSettings = { [shell, projects] id in
+            projects.open = id
+            projects.page.section = .settings
+            shell.go(.projects)
+        }
         #if DEBUG
         if CommandLine.arguments.contains("-shellPreview") { machines.preview() }
         #endif
         let terminals = TerminalsModel(stores: account.stores) { [account] in account.connection }
         terminals.showToast = { [shell] toast in shell.toast = toast }
         terminals.inFront = { [shell] in NSApp.isActive && shell.takesKeys(AppWindow(.terminals)) }
+        terminals.aloneOnScreen = { [shell] in shell.strip.isAlone(AppWindow(.terminals)) }
+        sessions.aloneOnScreen = { [shell] in shell.strip.isAlone(AppWindow(.sessions)) }
         terminals.showApp = { [shell] in shell.open(AppWindow(.terminals)) }
         terminals.showMachine = { [shell, machines] id in
             machines.open = id
@@ -118,6 +127,7 @@ struct AinkradMacApp: App {
                 let model = TerminalsModel(stores: account.stores) { [account] in account.connection }
                 model.showToast = { [shell] toast in shell.toast = toast }
                 model.inFront = { [shell] in NSApp.isActive && shell.takesKeys(window) }
+                model.aloneOnScreen = { [shell] in shell.strip.isAlone(window) }
                 model.showApp = { [shell] in shell.open(window) }
                 model.showMachine = { [shell, machines] id in
                     machines.open = id
@@ -126,15 +136,21 @@ struct AinkradMacApp: App {
                 model.notifyBell = { [alerts] item in alerts.terminalBell(item) }
                 return model
             },
-            makeSessions: { [shell, account] _ in
+            makeSessions: { [shell, sessions, account] window in
                 let model = SessionsModel(stores: account.stores, remembers: false) { [account] in account.connection }
                 model.showToast = { [shell] toast in shell.toast = toast }
                 model.openMachine = { [shell] id in shell.openMachine?(id) }
+                model.openProjectSettings = { [sessions] id in sessions.openProjectSettings(id) }
+                model.aloneOnScreen = { [shell] in shell.strip.isAlone(window) }
                 // A New AI Session asked for before the window opened isn't its to answer.
                 model.answerNewSession(shell.newSessionRequest, starts: false)
                 return model
             })
         shell.openSession = { [windows] id in windows.frontSessions.show(id) }
+        projects.reviewSession = { [shell, windows] id in
+            shell.perform(.openSession(id: id))
+            windows.frontSessions.review(id)
+        }
         shell.detachTerminal = { [windows] in
             let terminals = windows.frontTerminals
             guard terminals.openID != nil else { return false }
@@ -177,6 +193,8 @@ struct AinkradMacApp: App {
         let settingsModel = SettingsModel(account: account, shell: shell, setup: setup)
         let decisions = DecisionsModel(stores: account.stores) { [account] in account.connection }
         decisions.showToast = { [shell] toast in shell.toast = toast }
+        shell.showDecision = { [decisions] id in decisions.show(id) }
+        decisions.bringToFront = { [shell] in shell.go(.decisions) }
         account.onSignedOut = { [settingsModel, decisions] in
             settingsModel.thisMac.left()
             decisions.left()
@@ -203,7 +221,10 @@ struct AinkradMacApp: App {
         }
         let brain = BrainModel(stores: account.stores) { [account] in account.connection }
         brain.showToast = { [shell] toast in shell.toast = toast }
-        brain.openSession = { [shell] id in shell.perform(.openSession(id: id)) }
+        brain.openSession = { [shell, windows] id, seq in
+            shell.perform(.openSession(id: id))
+            windows.frontSessions.show(id, at: seq)
+        }
         account.stores.onEvent = { [weak account, projects, machines, windows, hosts, settingsModel, decisions] event in
             account?.heard(event)
             projects.heard(event)
@@ -221,9 +242,7 @@ struct AinkradMacApp: App {
             return NSApp.isActive && shell.stripInFront && windows.sessions(window).selection == id
         }
         alerts.isShowingDecisions = { [shell] in NSApp.isActive && shell.takesKeys(.decisions) }
-        alerts.question = { [decisions] decision in
-            DecisionWords.question(decision, subject: decisions.subject(of: decision))
-        }
+        updates.notify = { [alerts] words in alerts.coreUpdated(words) }
         alerts.openTerminal = { [shell, windows] id in
             windows.frontTerminals.open(id)
             shell.go(.terminals)
@@ -263,7 +282,9 @@ struct AinkradMacApp: App {
         _settingsModel = State(initialValue: settingsModel)
         _updates = State(initialValue: updates)
         _windows = State(initialValue: windows)
-        menus = MenuMirror(shell: shell, windows: windows, hosts: hosts, lore: lore, decisions: decisions)
+        menus = MenuMirror(
+            shell: shell, windows: windows, hosts: hosts, lore: lore, decisions: decisions, projects: projects,
+            brain: brain)
         _lock = State(initialValue: lock)
         _shell = State(initialValue: shell)
         _account = State(initialValue: account)
@@ -319,115 +340,9 @@ struct AinkradMacApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             ShellCommands(
-                shell: shell, keys: keys, menus: menus.state, windows: windows, hosts: hosts,
-                lore: lore)
+                shell: shell, keys: keys, menus: menus.state, sessionDetail: menus.sessionDetail, windows: windows,
+                hosts: hosts, lore: lore, projects: projects, decisions: decisions, brain: brain)
         }
-    }
-}
-
-/// The menu bar: every command, at the keys the person gave it (Settings → Keyboard). File makes things, Go opens apps
-/// and the top bar's menus, Window arranges windows and screens. The commands `ShellKeys` catches (they must leave text
-/// fields alone) are listed without keys. Settings (⌘,) opens over the screen, or as a window on the strip (Settings →
-/// Appearance → Open Settings).
-struct ShellCommands: Commands {
-    let shell: ShellModel
-    @ObservedObject var keys: ShortcutStore
-    /// What the menus show (`MenuMirror`): the models are only for the items' actions.
-    let menus: MenuMirror.State
-    let windows: AppWindows
-    let hosts: HostsModel
-    let lore: LoreModel
-
-    /// No Core yet: every item shows, greyed out, until Setup is done.
-    private var locked: Bool { menus.locked }
-    /// The Terminal menu, and whether ⌘W detaches.
-    private var terminalMenu: TerminalMenuState { menus.terminal }
-    private var hostMenu: HostMenuState { menus.host }
-    private var loreMenu: LoreMenuState { menus.lore }
-    /// The Terminal menu acts on the Terminals window in front; read when an item is chosen, never in `body`.
-    private var terminals: TerminalsModel { windows.frontTerminals }
-
-    var body: some Commands {
-        CommandGroup(replacing: .appSettings) {
-            item(.settings)
-            item(.away, title: menus.away ? "I’m Back" : nil)
-        }
-        CommandGroup(replacing: .newItem) {
-            item(
-                .newSession,
-                title: hostMenu.inFront
-                    ? ShellShortcut.addHost.title
-                    : loreMenu.inFront ? "New Note" : menus.addsModel ? "Add Model…" : nil)
-            item(.newSessionAdvanced)
-            Divider()
-            item(.newProject)
-            item(.addMachine)
-            Divider()
-            item(.newTerminal)
-            item(.newTerminalAdvanced)
-            Divider()
-            item(.addHost)
-        }
-        // ⌘W closes the Settings overlay or the focused window on the strip; the desktop has none to close.
-        CommandGroup(replacing: .saveItem) {
-            item(.newWindow)
-            item(.closeWindow, title: terminalMenu.open ? "Detach Terminal" : nil)
-        }
-        CommandMenu("Go") {
-            item(.goTo)
-            Divider()
-            items(.apps)
-            Divider()
-            items(.topBar)
-        }
-        CommandGroup(before: .windowArrangement) {
-            items(.windows, except: [.closeWindow, .newWindow])
-            Divider()
-            items(.screens)
-            Divider()
-        }
-        CommandGroup(replacing: .help) { item(.keyboardShortcuts) }
-        // The open terminal's actions, so their keys can be found (the header's icons say them too). ⌘W (Detach)
-        // is File's Close item; ⌘⌫ (End…) stays off the menu, so it never takes the key from a text field.
-        CommandMenu("Terminal") {
-            Button(terminalMenu.splitTitle) { terminals.toggleSplit() }.keyboardShortcut(TerminalKey.split.shortcut)
-                .disabled(!terminalMenu.splitEnabled)
-            Button(terminalMenu.focusTitle) { terminals.toggleFocus() }.keyboardShortcut(TerminalKey.focus.shortcut)
-                .disabled(!terminalMenu.open)
-            Divider()
-            Button("Next Terminal") { terminals.cycle(1) }.keyboardShortcut(TerminalKey.next.shortcut)
-                .disabled(!terminalMenu.open)
-            Button("Previous Terminal") { terminals.cycle(-1) }.keyboardShortcut(TerminalKey.previous.shortcut)
-                .disabled(!terminalMenu.open)
-            Divider()
-            Button("End Terminal…") { if let id = terminals.current?.id { terminals.askEnd(id) } }
-                .disabled(!terminalMenu.open)
-        }
-        HostCommands(hosts: hosts, state: hostMenu)
-        LoreCommands(lore: lore, state: loreMenu)
-        // ⌥⌘H is Lore's History while Lore is in front (macOS's Hide Others otherwise).
-        CommandGroup(replacing: .appVisibility) {
-            Button("Hide Ainkrad") { NSApp.hide(nil) }.keyboardShortcut("h")
-            Button("Hide Others") { NSApp.hideOtherApplications(nil) }
-                .keyboardShortcut(loreMenu.inFront ? nil : KeyboardShortcut("h", modifiers: [.command, .option]))
-            Button("Show All") { NSApp.unhideAllApplications(nil) }
-        }
-    }
-
-    /// A shell key Lore takes while it is in front: ⌥⌘T is its Today's Note there (New Terminal… elsewhere).
-    private func yields(_ command: ShellShortcut) -> Bool {
-        loreMenu.inFront && keys.combo(command) == LoreKey.today.combo
-    }
-
-    @ViewBuilder private func items(_ group: ShellShortcut.Group, except: [ShellShortcut] = []) -> some View {
-        ForEach(ShellShortcut.allCases.filter { $0.group == group && !except.contains($0) }, id: \.self) { item($0) }
-    }
-
-    private func item(_ command: ShellShortcut, title: String? = nil) -> some View {
-        Button(title ?? command.title) { shell.run(command) }
-            .keyboardShortcut(command.outsideText || yields(command) ? nil : keys.combo(command)?.shortcut)
-            // A modal holds the window until it closes; ⌘W still reaches it, to close it.
-            .disabled(locked || (shell.modalOpen && command != .closeWindow))
     }
 }
 

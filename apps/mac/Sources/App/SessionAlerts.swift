@@ -3,28 +3,32 @@ import AppKit
 import Foundation
 import UserNotifications
 
-/// macOS notifications, in the background and in front (as banners): an AI Session starts asking, finishes a turn or stops; a
-/// machine goes offline, or an agent on it stops working; a decision starts waiting for an answer. Each kind can be turned off in Settings (General → Notifications,
-/// Machines → Alerts). Clicking a session's opens that session. Permission is asked once, in front, right after you start your
-/// first AI Session: the moment it's clear why Ainkrad would want to tell you something.
+/// macOS notifications, in the background and in front (as banners): an AI Session starts asking, finishes a turn or
+/// stops, or its pull request's checks fail; a machine goes offline, or an agent on it stops working; a decision starts
+/// waiting for an answer; Core updated itself. Each kind can be turned off in Settings (General → Notifications).
+/// Clicking a session's opens that session. Permission is asked once, in front, right after you start your first AI
+/// Session: the moment it's clear why Ainkrad would want to tell you something.
 @MainActor
 final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private let shell: ShellModel
     private let stores: CoreStores
-    /// Each session's state when last seen; nil until the first load, so old asks don't all ring at launch.
-    private var seen: [String: Components.Schemas.SessionState]?
+    /// Where each session stood when last seen; nil until the first load, so old asks don't all ring at launch.
+    private var seen: [String: SessionPhase]?
+    /// The sessions the load guard had a note for when last seen (`SessionGuard`): each rings once.
+    private(set) var seenGuarded: Set<String> = []
     /// Each machine as last seen: online, and its agents that were ready; nil until the first load.
     private var seenRunners: [String: RunnerLook]?
     /// The decisions that waited when last seen; nil until the first load.
     private var seenWaiting: Set<String>?
+    /// The sessions whose pull request's checks wanted a look when last seen: each rings once.
+    private var seenChecks: Set<String> = []
     private let defaults: UserDefaults
 
     /// Whether a session is on screen now: Ainkrad in front, AI Sessions in front, that session open. Its banner would
     /// only repeat what the person sees.
     var isShowing: @MainActor (String) -> Bool = { _ in false }
-    /// Whether Decisions is on screen now, and what a waiting decision asks; set by the app.
+    /// Whether Decisions is on screen now; set by the app.
     var isShowingDecisions: @MainActor () -> Bool = { false }
-    var question: @MainActor (CoreDecision) -> String = { _ in "" }
 
     init(shell: ShellModel, stores: CoreStores, defaults: UserDefaults = .standard) {
         self.shell = shell
@@ -48,16 +52,39 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
     private func check() {
         guard stores.sessions.loaded else { return }
         let sessions = stores.sessions.records
-        defer { seen = Dictionary(sessions.map { ($0.id, $0.state) }, uniquingKeysWith: { $1 }) }
+        // ponytail: checks that hang ring at the next change of any session after they pass the limit, not on the
+        // minute; a timer would close that.
+        let checks = sessions.filter { $0.archived != true && $0.checked()?.words.wantsALook == true }
+        let guarded = sessions.compactMap { session in
+            SessionGuard.note(session, on: stores.runners[session.runnerId], now: .now).map { (session, $0) }
+        }
+        defer {
+            seen = Dictionary(sessions.map { ($0.id, $0.phase) }, uniquingKeysWith: { $1 })
+            seenChecks = Set(checks.map(\.id))
+            seenGuarded = Set(guarded.map(\.0.id))
+        }
         guard let seen else { return }
-        for session in sessions where seen[session.id] != session.state && !isShowing(session.id) {
-            switch session.state {
-            case .asking where Prefs.Alert.needsYou.isOn(defaults):
-                post(session, title: "\(session.title) needs you", body: session.askSummary ?? "It asks you something.")
-            case .waiting where seen[session.id] == .working && Prefs.Alert.finished.isOn(defaults):
-                post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
+        for session in checks
+        where !seenChecks.contains(session.id) && Prefs.Alert.checksFailed.isOn(defaults) && !isShowing(session.id) {
+            post(
+                session, title: "\(session.checksLabel() ?? "Checks failed"): \(session.title)",
+                body: "Its pull request needs a look.", kind: "checks")
+        }
+        for (session, note) in guarded
+        where !seenGuarded.contains(session.id) && Prefs.Alert.needsYou.isOn(defaults) && !isShowing(session.id) {
+            post(session, title: "\(session.title) may need you", body: note)
+        }
+        for session in sessions where seen[session.id] != session.phase && !isShowing(session.id) {
+            let needs = session.need?.line ?? ""
+            switch session.phase {
+            case .asks where Prefs.Alert.needsYou.isOn(defaults):
+                post(session, title: "\(session.title) needs you", body: needs)
+            case .blocked where Prefs.Alert.needsYou.isOn(defaults):
+                post(session, title: "\(session.title) is blocked", body: needs)
             case .failed where Prefs.Alert.failed.isOn(defaults):
-                post(session, title: "\(session.title) stopped", body: PlainError.sentence(session.error))
+                post(session, title: "\(session.title) failed", body: needs)
+            case .ready where seen[session.id] == .working && Prefs.Alert.finished.isOn(defaults):
+                post(session, title: "\(session.title) is ready", body: "It finished. Reply or review its changes.")
             default: continue
             }
         }
@@ -76,7 +103,7 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         for decision in waiting where !seenWaiting.contains(decision.id) {
             let content = UNMutableNotificationContent()
             content.title = "A decision waits for you"
-            content.body = question(decision)
+            content.body = DecisionWords.question(decision, subject: stores.subject(of: decision))
             content.userInfo = ["decision": decision.id]
             deliver(UNNotificationRequest(identifier: "decision-\(decision.id)", content: content, trigger: nil))
         }
@@ -135,14 +162,25 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func post(_ session: Session, title: String, body: String) {
+    /// One per session and `kind` (its state by default): a newer one of the same kind replaces the older.
+    private func post(_ session: Session, title: String, body: String, kind: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.userInfo = ["session": session.id]
         deliver(
-            UNNotificationRequest(identifier: "\(session.id)-\(session.state.rawValue)", content: content, trigger: nil)
+            UNNotificationRequest(
+                identifier: "\(session.id)-\(kind ?? session.state.rawValue)", content: content, trigger: nil)
         )
+    }
+
+    /// Core moved to a new version by itself. In front, the toast says so already.
+    func coreUpdated(_ words: String) {
+        guard Prefs.Alert.coreUpdated.isOn(defaults), !NSApp.isActive else { return }
+        let content = UNMutableNotificationContent()
+        content.title = words
+        content.body = "Its machines follow it."
+        deliver(UNNotificationRequest(identifier: "core-updated", content: content, trigger: nil))
     }
 
     /// Posts it if notifications are allowed. `asking` (only while Ainkrad is in front) asks first if never asked;
@@ -200,10 +238,10 @@ final class SessionAlerts: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
-        if info["decision"] is String {
+        if let decision = info["decision"] as? String {
             await MainActor.run {
                 NSApp.activate(ignoringOtherApps: true)
-                shell.go(.decisions)
+                shell.perform(.openDecision(id: decision))
             }
             return
         }

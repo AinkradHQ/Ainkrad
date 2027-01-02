@@ -46,6 +46,8 @@ final class TerminalLink {
     @ObservationIgnored private var pending: [Data] = []
     /// Out of view: the socket is closed, the screen and where it stood are kept.
     @ObservationIgnored private(set) var resting = false
+    /// Coming back from rest: nothing dropped, so nothing is "Resumed".
+    @ObservationIgnored private var waking = false
     /// Where the screen stands in the output, to keep for the next screen of this terminal (an app restart too).
     @ObservationIgnored var onOffset: (UInt64) -> Void = { _ in }
     @ObservationIgnored private let attachment: TerminalAttachment
@@ -140,6 +142,7 @@ final class TerminalLink {
     func wake() {
         guard resting else { return }
         resting = false
+        waking = true
         attachment.start()
     }
 
@@ -175,7 +178,8 @@ final class TerminalLink {
             saidUnsent = false
             // A new socket may get a stale "sized by another device": this screen's size goes again.
             sentSize = nil
-            resumeFrom = resumed ? attachment.cursor.next : knownOffset
+            resumeFrom = resumed ? (waking ? nil : attachment.cursor.next) : knownOffset
+            waking = false
             knownOffset = nil
             sizeFirst()
             for bytes in pending { attachment.send(bytes) }

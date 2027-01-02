@@ -21,6 +21,7 @@ struct BrainScreen: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s5) {
                     header
+                    if let why = model.notLearning { notLearning(why) }
                     if wide {
                         HStack(alignment: .top, spacing: Space.s4) {
                             VStack(spacing: Space.s4) {
@@ -106,6 +107,19 @@ struct BrainScreen: View {
         }
     }
 
+    /// A Brain that learns nothing looked the same as one with nothing to learn (2027-01-01 walk): it says why.
+    private func notLearning(_ why: String) -> some View {
+        CoreNotice(
+            symbol: "exclamationmark.triangle", title: "Not learning from your sessions", text: why, tone: .caution
+        ) {
+            Button("Open Settings") {
+                shell.showSettings(.brain)
+            }
+            .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            .help("Settings → Brain, where its writer is set")
+        }
+    }
+
     /// "20 memories · said again 6 times in the week of 28 Dec".
     private var summary: String {
         guard model.stores.memories.loaded else { return "Loading what Ainkrad knows…" }
@@ -150,6 +164,6 @@ enum BrainLayout {
     static let bars: CGFloat = 56
     /// A select in an opened memory.
     static let select: CGFloat = 200
-    /// The tallest the told page shows before it scrolls.
-    static let page: CGFloat = 320
+    /// The tallest each part of the told page shows before it scrolls: the two fit a sheet that doesn't.
+    static let page: CGFloat = 200
 }

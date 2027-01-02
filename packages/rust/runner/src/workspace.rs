@@ -30,7 +30,7 @@ mod trees;
 pub use branches::Pushed;
 pub use clean::Cleaned;
 pub(crate) use clean::for_core as clean_for_core;
-use trees::{Tree, base_key};
+use trees::{Head, Tree, add_worktree, base_key, require_base, require_branch};
 
 /// The diff shown for one session stops growing past this.
 pub const DIFF_CAP: usize = 2 * 1024 * 1024;
@@ -84,6 +84,17 @@ impl Workspace {
         branch: Option<&str>,
         base: &str,
     ) -> Result<PathBuf> {
+        let head = branch.map_or(Head::Detached, Head::New);
+        self.prepare_one(session, repo_url, head, base)
+    }
+
+    fn prepare_one(
+        &self,
+        session: &str,
+        repo_url: Option<&str>,
+        head: Head,
+        base: &str,
+    ) -> Result<PathBuf> {
         let work = self.worktree(session);
         if work.exists() {
             return Ok(work);
@@ -93,19 +104,22 @@ impl Workspace {
             return Ok(work);
         };
         let _one_at_a_time = lock(&self.dir)?;
-        self.add_tree(url, branch, base, &work, &base_key(session, None), session)?;
+        self.add_tree(url, head, base, &work, &base_key(session, None), session)?;
         Ok(work)
     }
 
     /// Makes the session's folder for `start`: [`Workspace::prepare`] for one repo or none, and
-    /// for more, a worktree per repo side by side, each detached at its own base.
+    /// for more, a worktree per repo side by side, each at its own base: detached, or on the
+    /// branch of origin its start names.
     pub fn prepare_start(&self, start: &SessionStart) -> Result<PathBuf> {
         let (id, base) = (start.session_id.as_str(), start.base.as_str());
         match start.repos.as_slice() {
             [] => self.prepare(id, start.repo_url.as_deref(), start.branch.as_deref(), base),
             [one] => {
                 let base = one.base.as_deref().unwrap_or(base);
-                self.prepare(id, Some(&one.url), start.branch.as_deref(), base)
+                let new = start.branch.as_deref().map_or(Head::Detached, Head::New);
+                let head = one.start.as_deref().map_or(new, Head::Existing);
+                self.prepare_one(id, Some(&one.url), head, base)
             }
             many => self.prepare_repos(id, many, base),
         }
@@ -129,7 +143,8 @@ impl Workspace {
             let base = repo.base.as_deref().unwrap_or(base);
             let key = base_key(session, Some(&repo.name));
             let path = work.join(&repo.name);
-            if let Err(error) = self.add_tree(&repo.url, None, base, &path, &key, session) {
+            let head = (repo.start.as_deref()).map_or(Head::Detached, Head::Existing);
+            if let Err(error) = self.add_tree(&repo.url, head, base, &path, &key, session) {
                 // Half a session is none: the folder goes, so a retry starts over.
                 let _ = fs::remove_dir_all(&work);
                 for repo in repos {
@@ -142,18 +157,18 @@ impl Workspace {
     }
 
     /// Clones `url` (or fetches it, if cloned before) with `session`'s GitHub token and adds a
-    /// worktree for it at `path`, from `base`: on a new `branch` when one is given, else
-    /// detached. Keeps the base under `key`. The caller holds the git lock.
+    /// worktree for it at `path` with `head` checked out. Keeps the base under `key`. The caller
+    /// holds the git lock.
     fn add_tree(
         &self,
         url: &str,
-        branch: Option<&str>,
+        head: Head,
         base: &str,
         path: &Path,
         key: &str,
         session: &str,
     ) -> Result<()> {
-        if let Some(branch) = branch {
+        if let Head::New(branch) | Head::Existing(branch) = head {
             check_branch(branch)?;
         }
         check_branch(base)?;
@@ -171,33 +186,17 @@ impl Workspace {
             )?;
         }
         self.refresh(&repo, &self.online(Some(session)))?;
-        require_base(&repo, base)?;
+        require_base(&repo, url, base)?;
+        if let Head::Existing(branch) = head {
+            require_branch(&repo, branch)?;
+        }
         let start = format!("origin/{base}");
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|source| io(parent, source))?;
         }
         // Logged, so [`Workspace::branches`] can tell which branches this worktree switched to.
         git(&repo, ["config", "core.logAllRefUpdates", "true"])?;
-        let path = path_arg(path);
-        match branch {
-            Some(branch) => git(
-                &repo,
-                [
-                    "worktree",
-                    "add",
-                    "--quiet",
-                    "--no-track",
-                    "-b",
-                    branch,
-                    &path,
-                    &start,
-                ],
-            )?,
-            None => git(
-                &repo,
-                ["worktree", "add", "--quiet", "--detach", &path, &start],
-            )?,
-        };
+        add_worktree(&repo, path, head, &start)?;
         // Kept with the repo, so the diff knows the base for as long as the worktree lives.
         git(&repo, ["config", key, base])?;
         Ok(())
@@ -341,22 +340,6 @@ fn check_branch(name: &str) -> Result<()> {
     }
 }
 
-/// Fails, in words, unless work can start from `origin/<base>` (`HEAD`: the default branch). A
-/// repo nobody pushed to has no branch at all, whatever name its project keeps for one.
-fn require_base(repo: &Path, base: &str) -> Result<()> {
-    let start = format!("origin/{base}^{{commit}}");
-    let args = ["rev-parse", "--verify", "--quiet", &start];
-    if run(repo, args, &[0, 1], &BTreeMap::new())?.status.success() {
-        return Ok(());
-    }
-    let pushed = git(repo, ["for-each-ref", "--count=1", "refs/remotes/origin"])?;
-    Err(Error::Git(if base == "HEAD" || pushed.stdout.is_empty() {
-        "The repo has no default branch yet: push a first commit to it.".to_owned()
-    } else {
-        format!("The repo has no branch `{base}`: check the project's default branch.")
-    }))
-}
-
 fn git<const N: usize>(dir: &Path, args: [&str; N]) -> Result<Output> {
     run(dir, args, &[0], &BTreeMap::new())
 }
@@ -382,6 +365,10 @@ fn run<'a>(
         return Ok(output);
     }
     let said = String::from_utf8_lossy(&output.stderr);
+    // GitHub says why above git's last line, which only says the push failed.
+    if said.contains("without `workflows` permission") {
+        return Err(Error::WorkflowRefused);
+    }
     let said = said.trim().lines().last().unwrap_or("it failed");
     Err(Error::Git(format!(
         "git {} failed: {said}",

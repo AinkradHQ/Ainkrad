@@ -93,6 +93,17 @@ extension View {
         modifier(CoreFocusLook(show: show, radius: radius))
     }
 
+    /// Puts the cursor in a field as it appears, and again a moment later: a field shown by a menu command or its
+    /// key (⌘K) got no cursor when it asked only at once, while the menu bar was still answering (2027-01-01 and
+    /// 01-02 walks).
+    public func coreTypesOnAppear(_ typing: FocusState<Bool>.Binding) -> some View {
+        onAppear { typing.wrappedValue = true }
+            .task {
+                guard (try? await Task.sleep(for: .milliseconds(80))) != nil else { return }
+                typing.wrappedValue = true
+            }
+    }
+
     /// The shape the keyboard focus effect draws, on the Mac; iOS has no focus effect.
     func coreFocusShape(_ radius: CGFloat) -> some View {
         #if os(macOS)
