@@ -133,7 +133,8 @@ private struct NowIsland: View {
                 } actions: {
                     action(session)
                 }
-                .onTapGesture(count: 2) { model.openSession(session.id) }
+                // The whole row opens it: a double click was the only way in besides the small button (2027-01-01 walk).
+                .onTapGesture { model.openSession(session.id) }
                 .task(id: session.id) { if session.state.isRunning { await model.openThread(session.id) } }
                 // Just started here: lit for a moment (C7); Reduce Motion drops the fade, not the light.
                 .background(

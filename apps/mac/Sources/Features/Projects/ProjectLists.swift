@@ -45,7 +45,7 @@ struct ProjectSessionsPage: View {
                         model.openSession(session.id)
                     }
                 }
-                .onTapGesture(count: 2) { model.openSession(session.id) }
+                .onTapGesture { model.openSession(session.id) }
             }
         }
     }
