@@ -52,8 +52,8 @@ struct StepSentenceTests {
         ("git log --oneline | head -5", "Read the history"),
         ("sed -n '1,60p' src/auth/login.ts", "Read login.ts"),
         ("cat src/a.ts src/b.ts", "Read 2 files"),
-        (#"S=.; L="$S/.logs/06-jest.log"; echo "=== jest ==="; sed -n '1,60p' "$L""#, "Read a file"),
-        (#"pnpm test auth >"$L" 2>&1; sed -n '1,60p' "$L""#, "Ran the tests"),
+        (#"echo "=== jest ==="; sed -n '1,60p' "$L""#, "Read a file"),
+        ("set -euo pipefail; pnpm test 2>&1", "Ran the tests"),
         ("echo done > notes/out.txt", "Wrote out.txt"),
         ("sed -n '1p' a.ts > first.txt", "Wrote first.txt"),
         ("cat a.ts 2> err.log", "Wrote err.log"),
@@ -66,13 +66,16 @@ struct StepSentenceTests {
         (#"rm -rf build && bash -lc "ls""#, "Deleted build"),
         ("cat > notes.md <<'E'\nnpm run --dry-run\nE\nrm -rf build", "Deleted build"),
         ("cat > release.sh <<'E'\n./publish.sh --dry-run\nE", "Wrote release.sh"),
-        ("bash scripts/release.sh --dry-run", "Checked release.sh with a dry run"),
+        ("bash scripts/release.sh --dry-run", "Ran release.sh"),
+        ("./wipe.sh --dry-run", "Ran wipe.sh"),
         ("cargo fmt --check", "Checked the code style"),
         ("ls 2> src/config.ts", "Wrote config.ts"),
         ("ls 2>/dev/null", "Listed files"),
         ("grep -rn --exclude-dir node_modules token .", "Searched for token"),
         ("rg -M 200 token", "Searched for token"),
-        ("grep -f words.txt src", "Searched the code"),
+        ("/usr/bin/git status", "Checked what changed"),
+        ("git --no-pager log", "Read the history"),
+        ("cat a.txt | grep -n token", "Read a.txt"),
         ("swift format lint --strict -r Sources", "Checked the formatting"),
         ("make build test", "Ran the tests"),
         ("head -c 1k a.txt", "Read a.txt"),
@@ -105,9 +108,35 @@ struct StepSentenceTests {
         "git stash pop", "git stash list", "git restore --staged a", "git push origin --delete x",
         "git reset --hard && pnpm build", "{ rm -rf x; }; ls", "source deploy.sh; ls", "(cd api && ls)",
         "echo $(rm -rf x)", "echo \"`rm -rf x`\"", "eval \"ls\"",
+        // A flag, a setting or a path that runs a program of its own, and a pipe's part that reads its own file.
+        "grep -f words.txt src", "git grep -O./x foo", "rg --hostname-bin=./x foo", "git -c diff.external=./x diff",
+        "GIT_EXTERNAL_DIFF=./x git diff", "export GIT_EXTERNAL_DIFF=./x; git diff", "./git status", "./npm test",
+        "cat a.txt | cat .env", "cat a.txt | grep token .env", "ls | head -5 notes.txt", "ls | wc --files0-from=x",
+        // What changes what a later part does, what the shell expands, and a write behind a harmless verb.
+        "PATH=./evil; git status", "printf -v PATH %s ./evil; git status",
+        "GIT_EXTERNAL_DIFF=./x; export GIT_EXTERNAL_DIFF; git diff", "set -a; ls", "git diff {--output=src/a.ts,}",
+        "F=--output=src/a.ts; git diff $F", "git diff ${X:---output=src/a.ts}", #"git diff "${X:---output=src/a.ts}""#,
+        #"git diff $"--output=x""#, "git log {--output=x,}", "rg {--pre=./evil,foo}", "bun test -r ./evil.js",
+        "cargo test > src/main.rs", "npm test >> ~/.zshrc", "git diff >&1foo", "git push origin main:prod",
+        "git push origin {--delete,main}", "git push origin {:main,}", "git fetch . +origin/main:main",
+        "git fetch -p origin +refs/heads/*:refs/heads/*", "git commit -m x && echo y > ~/.zshrc", "cd ~ && rm -rf src",
+        "echo a > x/a.md && echo b > y/a.md",
+        "rm x/a.md && rm y/a.md",
+        "echo y > /tmp/out.txt", "cat a.ts > ../other/a.ts",
+        // A redirect hidden by a second one, by a `cd` or by a variable.
+        "echo x > ~/.zshrc 2> err.log", "cd ~ && echo x > .zshrc", #"echo x > "$HOME/.zshrc""#,
+        // Two changes that matter alike, and a script beside a write.
+        "rm -f a.tmp && rm -rf src", "./deploy.sh && echo ok > log.txt", "echo a > a.txt 2> err.log",
+        // Text Swift and the shell cut differently.
+        "echo (\u{301}x) $(\u{301}rm -rf x)", "ls\u{a0}-la", "ls\rrm -rf build", "ls \\\r\nrm -rf build",
+        "cat > a.md <<E\n\tE\nrm -rf build",
     ])
     func aCommandItCannotTellIsNotGuessed(command: String) {
         #expect(CommandReading.of(command) == nil)
+    }
+
+    @Test func aHeredocEndedByATabbedWordNeedsTheDash() {
+        #expect(CommandReading.of("cat > a.md <<-E\n\tE\nrm -rf build")?.sentence == "Deleted build")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLongNameOfCapitalsIsReadAtOnce() throws {
@@ -162,12 +191,14 @@ struct StepSentenceTests {
         #expect(StepText.ran(rows).map(\.id) == ["t1"])
     }
 
-    @Test func theAgentsOwnDescriptionWinsAndTheCommandStaysAClickAway() throws {
+    @Test func theAgentsDescriptionNeverStandsForTheCommand() throws {
         let steps = try timeline([
             call(
                 "t1", "pnpm test", "execute",
                 input: ["command": "pnpm test", "description": "run the sign-in tests"]),
-            run("t2", "frobnicate --all", status: "failed"),
+            call(
+                "t2", "frobnicate --all", "execute", status: "failed",
+                input: ["command": "frobnicate --all", "description": "tidy up"]),
             call("t3", "ScheduleWakeup", "other", input: ["delaySeconds": 270]),
             call("t4", "Edit src/auth/login.ts", "edit", path: "src/auth/login.ts"),
             call("t5", "EnterWorktree", "other"),
@@ -175,9 +206,10 @@ struct StepSentenceTests {
         .steps
         #expect(
             steps.map(StepText.title) == [
-                "Run the sign-in tests", "Ran a command", "Waiting before it goes on", "Changed login.ts",
+                "Ran the tests", "Ran a command", "Waiting before it goes on", "Changed login.ts",
                 "Used a tool",
             ])
+        #expect(steps.prefix(2).map(StepText.detail) == [nil, "“Tidy up”"])
         #expect(
             steps.map(StepText.raw) == [
                 "pnpm test", "frobnicate --all", "ScheduleWakeup\n{\n  \"delaySeconds\" : 270\n}",
@@ -199,7 +231,7 @@ struct StepSentenceTests {
             run("b", "bash release.sh --dry-run"),
         ])
         .steps
-        #expect(StepText.summary(again) == "Changed release.sh and checked release.sh with a dry run twice")
+        #expect(StepText.summary(again) == "Changed release.sh and ran release.sh twice")
         #expect(StepText.summary(Array(again.prefix(1))) == "Changed release.sh")
     }
 
@@ -212,7 +244,7 @@ struct StepSentenceTests {
         ]).steps
         #expect(StepText.row(steps[0], declined: false) == "Wants to change README.md")
         #expect(StepText.row(steps[0], declined: true) == "Wanted to change README.md")
-        #expect(StepText.row(steps[1], declined: true) == "Wanted to run rm -rf build")
+        #expect(StepText.row(steps[1], declined: true) == "Wanted to run rm -rf build…")
         #expect(StepText.row(steps[2], declined: false) == "Changed README.md")
     }
 

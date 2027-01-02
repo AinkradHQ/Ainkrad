@@ -16,8 +16,8 @@ enum StepText {
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
     }
 
-    /// The step in one plain sentence, for every agent: the agent's own description when it sends one, else what
-    /// the command or the file says, else its title. The thread and Projects both show this.
+    /// The step in one plain sentence, for every agent: what the command or the file says, else its title. A command's
+    /// sentence is never the agent's own description. The thread and Projects both show this.
     static func title(_ step: SessionTimeline.Step) -> String {
         if let tool = tool(step.title) { return tool }
         // Claude Code keeps the plan it writes in a file of its own, under the person's home folder: the row showed
@@ -34,7 +34,7 @@ enum StepText {
             || step.kind != .execute && step.title.wholeMatch(of: toolName) != nil
         switch step.kind {
         case .execute:
-            return purpose(step) ?? reading(step)?.sentence ?? verb(.execute)
+            return reading(step)?.sentence ?? verb(.execute)
         case .edit:
             if let file = file(step) { return "Changed \(file)" }
             return step.title.isEmpty || bare ? "Changed a file" : step.title
@@ -71,10 +71,12 @@ enum StepText {
         case .edit: return "\(lead) change \(file(step) ?? "a file")"
         case .delete: return "\(lead) delete \(file(step) ?? "a file")"
         case .move: return "\(lead) move \(file(step) ?? "a file")"
-        // The agent's own words for a command stay; ours are in the past tense.
-        case .execute where purpose(step) == nil:
-            let line = step.command?.split(whereSeparator: \.isNewline).first.map(String.init)
-            return "\(lead) run \(line.map { $0.count > 60 ? $0.prefix(59) + "…" : $0 } ?? "a command")"
+        case .execute:
+            let lines = step.command?.split(whereSeparator: \.isNewline) ?? []
+            guard let first = lines.first else { return "\(lead) run a command" }
+            let line = first.count > 60 ? first.prefix(59) + "…" : String(first)
+            // More lines follow: "ls" alone hid the `rm` under it.
+            return "\(lead) run \(line)\(lines.count > 1 && !line.hasSuffix("…") ? "…" : "")"
         default: return done
         }
     }
@@ -277,6 +279,8 @@ enum StepText {
             let total = counts(step.diffs)
             return "+\(total.added) −\(total.removed)"
         }
+        // A command nobody could read: the agent's description, quoted as its own words.
+        if step.kind == .execute, reading(step) == nil, let said = purpose(step) { return "“\(said)”" }
         guard let file = file(step) else { return nil }
         if step.paths.count > 1 { return "\(step.paths.count) files" }
         return title(step).contains(file) ? nil : file
@@ -300,12 +304,16 @@ enum StepText {
 
 struct StepStatusView: View {
     let status: SessionTimeline.StepStatus
+    /// Its card is still at work: a step cut off when its session stopped stays "in progress", and nothing spins.
+    let live: Bool
     @Environment(\.corePalette) private var palette
 
     var body: some View {
         switch status {
-        case .pending: Text("Waiting").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-        case .inProgress: ProgressView().controlSize(.mini).accessibilityLabel("Working")
+        case .inProgress where live: ProgressView().controlSize(.mini).accessibilityLabel("Working")
+        case .pending, .inProgress:
+            Text(status == .pending ? "Waiting" : "Stopped").coreFont(size: MacTextSize.detail)
+                .foregroundStyle(GlassInk.tertiary)
         case .completed:
             Image(systemName: "checkmark").coreFont(size: MacTextSize.meta, weight: .semibold)
                 .foregroundStyle(palette.tone(.positive)).accessibilityLabel("Done")

@@ -1,4 +1,3 @@
-import AinkradKit
 import Foundation
 
 /// What a shell command does: the sentence of a step whose agent described nothing (findings #34, #191, #230, #335:
@@ -27,9 +26,16 @@ enum CommandReading: Equatable {
     }
 
     /// A command of several parts is said by the one that matters most, the first of equals. Nil when any part is
-    /// one it doesn't know.
+    /// one it doesn't know, when two that change things matter alike, and when a script ran beside a write.
     static func of(_ command: String) -> CommandReading? {
-        parts(command)?.reduce(nil as Part?) { best, next in next.rank > (best?.rank ?? -1) ? next : best }?.reading
+        guard let found = parts(command), let top = found.map(\.rank).max() else { return nil }
+        let best = found.filter { $0.rank == top }.map(\.reading)
+        // From 6 up a part changes something, and naming one of two hides the other.
+        if top >= 6, best.contains(where: { $0 != best[0] }) { return nil }
+        // Only a script reads "Ran …" at 6.
+        let ran = found.contains { $0.rank == 6 && $0.reading.sentence.hasPrefix("Ran ") }
+        if ran, found.contains(where: { $0.reading.sentence.hasPrefix("Wrote ") }) { return nil }
+        return best[0]
     }
 
     /// A reading and its weight: 0 looks around, 1 reads, 2 searches, 3 asks git or GitHub, 4 and 5 build and test,
@@ -41,31 +47,37 @@ enum CommandReading: Equatable {
     private static func parts(_ command: String) -> [Part]? {
         guard let segments = ShellSegment.split(command) else { return nil }
         var found: [Part] = []
+        let moved = segments.contains { $0.words.contains("cd") }
         for segment in segments {
-            let words = segment.words.drop { $0.wholeMatch(of: #/[A-Za-z_]\w*=.*/#) != nil }
-            guard let first = words.first else {
-                // `> file` empties it.
-                if segment.written != nil { return nil }
-                continue
-            }
-            let name = (first as NSString).lastPathComponent
+            let sets = segment.words.prefix { $0.wholeMatch(of: #/[A-Za-z_]\w*=.*/#) != nil }.count
+            let words = segment.words.dropFirst(sets)
+            // A bare assignment changes what later parts do, and `> file` empties a file.
+            guard let first = words.first else { return nil }
+            // A variable set for a program can make it run another (`GIT_EXTERNAL_DIFF=./x git diff`).
+            guard sets == 0, let name = program(first) else { return nil }
             let args = Array(words.dropFirst())
+            if setsVariable(name, args) { return nil }
             // A heredoc is data only for a plain file write.
-            if segment.heredoc, name != "cat" || segment.written == nil { return nil }
+            if segment.heredoc, name != "cat" || segment.written.isEmpty { return nil }
             if segment.piped {
-                guard isFilter(name, args), segment.written == nil else { return nil }
+                guard isFilter(name, args), segment.written.isEmpty else { return nil }
             } else if ["bash", "sh", "zsh"].contains(name), args.count == 2, ["-c", "-lc"].contains(args[0]) {
-                guard segment.written == nil, let inner = parts(args[1]) else { return nil }
+                guard segment.written.isEmpty, let inner = parts(args[1]) else { return nil }
                 found += inner
             } else {
                 let quiet = ["cd", "echo", "printf", "true", "pwd", "export", "set"].contains(name)
                 let reading = quiet ? nil : one(name, args)
-                if let written = segment.written {
-                    // A redirect writes the file, whatever read its content.
-                    guard quiet || name == "cat" || reading != nil else { return nil }
-                    if let reading, reading.rank >= 4 {
-                        found.append(reading)
-                    } else {
+                if !segment.written.isEmpty {
+                    // A redirect writes the file, whatever read its content. What builds, tests or changes things
+                    // would hide that behind its own sentence, so it says nothing.
+                    guard quiet || name == "cat" || reading.map({ $0.rank < 4 }) == true else { return nil }
+                    // A file outside the folder, or one only the shell can name, is more than a sentence would say.
+                    for written in segment.written {
+                        if written.hasPrefix("/") || written.hasPrefix("~") || written.contains("..")
+                            || written.contains("$")
+                        {
+                            return nil
+                        }
                         found.append(part(7, "Wrote \(fileName(written) ?? "a file")"))
                     }
                 } else if !quiet {
@@ -74,16 +86,48 @@ enum CommandReading: Equatable {
                 }
             }
         }
+        // A write (7) and a delete (9) name their file. Two of a kind would be said as one, and after a `cd` the
+        // name says nothing about where the file is.
+        let writes = found.filter { $0.rank == 7 }.count
+        let deletes = found.filter { $0.rank == 9 }.count
+        if writes > 1 || deletes > 1 || (moved && writes + deletes > 0) { return nil }
         return found
     }
 
-    /// What only passes on what a pipe gives it: these write no file and run no program.
-    private static func isFilter(_ name: String, _ args: [String]) -> Bool {
+    /// Whether a shell builtin is given what can set a variable, and so change what runs after it.
+    private static func setsVariable(_ name: String, _ args: [String]) -> Bool {
         switch name {
-        case "head", "tail", "wc", "grep", "jq", "cut", "tr", "cat": true
-        case "rg": search(name, args) != nil
-        case "sort": plain(args, flags: "-u -r -n -h -V -f -b", valued: "-k -t") != nil
-        case "base64": plain(args, flags: "-d -D --decode") != nil
+        case "export": args.contains { $0.contains("=") }
+        case "printf": args.first?.hasPrefix("-v") == true
+        case "set": !args.allSatisfy { $0 == "pipefail" || $0.wholeMatch(of: #/-[euxo]+/#) != nil }
+        default: false
+        }
+    }
+
+    /// The tool a command's first word names: a bare name, or one in a usual bin folder. Any other path is a program of
+    /// its own, whatever it is called (`./git`); a script is said by its own name, so it stands.
+    private static func program(_ word: String) -> String? {
+        let name = (word as NSString).lastPathComponent
+        let usual = ["", "/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"]
+        return usual.contains((word as NSString).deletingLastPathComponent) || name.hasSuffix(".sh") ? name : nil
+    }
+
+    /// What only passes on what a pipe gives it: these read no file of their own, write none and run no program.
+    private static func isFilter(_ name: String, _ args: [String]) -> Bool {
+        /// Every flag is a known one, and there are no more other words than a filter takes (a pattern, a set).
+        func takes(_ most: Int, flags: String, valued: String = "") -> Bool {
+            plain(args, flags: flags, valued: valued).map { $0.count <= most } ?? false
+        }
+        return switch name {
+        case "head", "tail": takes(0, flags: "-q", valued: "-n -c")
+        case "wc": takes(0, flags: "-l -w -c -m")
+        case "cat": takes(0, flags: "-n -A -b")
+        case "grep", "rg": searchWords(name, args)?.count == 1
+        case "jq": takes(1, flags: "-r -c -s -e -S -M -R -j --raw-output --compact-output")
+        case "cut": takes(0, flags: "-s", valued: "-d -f -c -b")
+        case "tr": takes(2, flags: "-d -s -c")
+        case "sort": takes(0, flags: "-u -r -n -h -V -f -b", valued: "-k -t")
+        case "base64": takes(0, flags: "-d -D --decode")
         case "sed": args.count == 2 && args[0] == "-n" && isPrint(args[1])
         default: false
         }
@@ -133,9 +177,8 @@ enum CommandReading: Equatable {
         {
             script = fileName(first)
         }
-        if let script {
-            return args.contains("--dry-run") ? part(5, "Checked \(script) with a dry run") : part(6, "Ran \(script)")
-        }
+        // A script may ignore `--dry-run`, so it is only said to have run.
+        if let script { return part(6, "Ran \(script)") }
         func read(_ files: [String]?) -> Part? { files.map { (rank: 1, reading: CommandReading.read($0)) } }
 
         switch name {
@@ -168,8 +211,15 @@ enum CommandReading: Equatable {
         plain(args, flags: flags, valued: valued).map { _ in part(rank, sentence) }
     }
 
-    /// A search, naming the word only when every flag is a known one: another may take the next word as its value.
+    /// A search, naming the word when it reads as one.
     private static func search(_ name: String, _ args: [String]) -> Part? {
+        guard let words = searchWords(name, args) else { return nil }
+        let word = words.first.flatMap { $0.wholeMatch(of: #/[\w .:\-]{1,40}/#) == nil ? nil : $0 }
+        return (rank: 2, reading: .searched(word))
+    }
+
+    /// A search's words, only when every flag is a known one: another may run a program, or take the next word.
+    private static func searchWords(_ name: String, _ args: [String]) -> [String]? {
         // These search nothing, or run a program.
         let other = ["--help", "--version", "--files", "--type-list", "--pre"]
         guard !args.contains(where: { arg in other.contains { arg.hasPrefix($0) } }) else { return nil }
@@ -178,13 +228,11 @@ enum CommandReading: Equatable {
         // The two read some letters differently: `rg -r` takes a value, `grep -r` does not.
         let both = "-n -i -w -x -l -c -o -q -s -v -F -P -H -I "
         let around = "-A -B -C -m "
-        let words =
+        return
             name == "rg"
             ? plain(
                 args, flags: both + "-L -S -U -u --hidden --no-ignore", valued: around + "-M -g -t -T --glob --type")
             : plain(args, flags: both + "-r -R -E -L", valued: around + "--include --exclude --exclude-dir")
-        let word = words?.first.flatMap { $0.wholeMatch(of: #/[\w .:\-]{1,40}/#) == nil ? nil : $0 }
-        return (rank: 2, reading: .searched(word))
     }
 
     /// A build tool's verb: `pnpm test`, `cargo build`, `npm install`. Each tool lists the flags it may carry; one
@@ -232,9 +280,10 @@ enum CommandReading: Equatable {
             else { return nil }
             return targets.contains("test") ? tests : build
         case "npm", "pnpm", "yarn", "bun":
+            // To `bun`, `-r` loads a file before it runs.
             let flags =
-                "-r --recursive -s --silent -D --save-dev -E -g --global --frozen-lockfile --run --coverage "
-                + "--runInBand --ci"
+                (name == "bun" ? "" : "-r --recursive ")
+                + "-s --silent -D --save-dev -E -g --global --frozen-lockfile --run --coverage --runInBand --ci"
             var words = plain(args, flags: flags, valued: "--filter -F -C --prefix --workspace")?[...]
             let runs = words?.first == "run"
             if runs { words = words?.dropFirst() }
@@ -251,9 +300,20 @@ enum CommandReading: Equatable {
     }
 
     private static func git(_ args: [String]) -> Part? {
-        var words = SessionTimeline.gitCommand(args[...])
+        // Only a folder and no pager may stand before the verb: `-c` sets anything, a program to run among them.
+        var words = args[...]
+        while let word = words.first, word.hasPrefix("-") {
+            guard word == "-C" || word == "--no-pager" else { return nil }
+            words = words.dropFirst(word == "-C" ? 2 : 1)
+        }
         guard let verb = words.popFirst() else { return nil }
         let rest = Array(words)
+        // `:branch` deletes it, `+branch` overwrites it, `a:b` moves another branch than the one named.
+        if ["push", "pull", "fetch"].contains(verb),
+            rest.contains(where: { !$0.hasPrefix("-") && ($0.hasPrefix("+") || $0.contains(":")) })
+        {
+            return nil
+        }
         switch verb {
         case "status": return named(rest, 3, "Checked what changed", flags: "-s --short --porcelain -b --branch -u")
         case "diff":
@@ -268,10 +328,7 @@ enum CommandReading: Equatable {
         case "commit":
             let flags = "-a --all --amend --no-edit -s --no-verify -q"
             return named(rest, 8, "Committed the changes", flags: flags, valued: "-m --message")
-        case "push":
-            // `:branch` deletes it, `+branch` overwrites it.
-            guard !rest.contains(where: { $0.hasPrefix(":") || $0.hasPrefix("+") }) else { return nil }
-            return named(rest, 7, "Pushed the commits", flags: "-u --set-upstream --no-verify -q")
+        case "push": return named(rest, 7, "Pushed the commits", flags: "-u --set-upstream --no-verify -q")
         case "pull": return named(rest, 6, "Pulled the latest commits", flags: "--rebase --no-rebase --ff-only -q")
         case "fetch": return named(rest, 3, "Fetched the latest commits", flags: "--all --prune -p -q")
         // With a name it makes a branch.
