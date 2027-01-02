@@ -45,7 +45,7 @@ struct SessionPanel: View {
             // A terminal scrolls itself.
             case .terminal: SessionTerminalTab(session: session)
             case .changes: scrolled { ChangesTab(session: session, edits: timeline?.edits(in: session.id) ?? []) }
-            case .plan: scrolled { PlanTab(plan: timeline?.plan ?? []) }
+            case .plan: scrolled { PlanTab(plan: SessionPlan(timeline)) }
             case .files: scrolled { FilesTab(steps: timeline?.steps ?? [], changed: model.changedPaths(session.id)) }
             case .usage: scrolled { UsageTab(session: session, timeline: timeline) }
             }
@@ -165,43 +165,6 @@ private struct FileChange: View {
                     CoreDiffView(lines, maxHeight: fileDiffHeight)
                 }
             }
-        }
-    }
-}
-
-/// The agent's plan, each step with a square check.
-private struct PlanTab: View {
-    let plan: [SessionTimeline.PlanEntry]
-    @Environment(\.corePalette) private var palette
-
-    var body: some View {
-        if plan.isEmpty {
-            Text("No plan yet. Start in Plan first mode, or ask it to plan, and its steps show here.")
-                .coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
-        } else {
-            VStack(alignment: .leading, spacing: Space.s2) {
-                Text("\(plan.count { $0.status == .completed }) of \(plan.count) done")
-                    .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
-                ForEach(Array(plan.enumerated()), id: \.offset) { _, entry in
-                    HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
-                        Image(systemName: symbol(entry.status))
-                            .foregroundStyle(entry.status == .completed ? palette.tone(.positive) : GlassInk.tertiary)
-                        Text(entry.content)
-                            .foregroundStyle(entry.status == .completed ? GlassInk.tertiary : GlassInk.primary)
-                            .strikethrough(entry.status == .completed)
-                            .fontWeight(entry.status == .inProgress ? .semibold : .regular)
-                    }
-                    .coreFont(size: MacTextSize.body)
-                }
-            }
-        }
-    }
-
-    private func symbol(_ status: SessionTimeline.PlanStatus) -> String {
-        switch status {
-        case .completed: "checkmark.square.fill"
-        case .inProgress: "square.dotted"
-        case .pending: "square"
         }
     }
 }

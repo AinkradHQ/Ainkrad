@@ -242,6 +242,19 @@ struct SessionThreadTests {
         #expect(
             PlanAnswer(open.options[1]).help
                 == "Starts on the plan in Accept edits: Edits files without asking; asks before commands")
+        // Accepting edits stays a button; bypass goes under More, apart.
+        #expect(open.options.map { PlanAnswer($0).more } == [true, false, false, false])
+        #expect(open.options.map { PlanAnswer($0).risky } == [true, false, false, false])
+
+        // The side panel's Plan is never empty beside a plan: the one that waits, then the one approved.
+        let waiting = SessionPlan(try timeline(Array(rows.prefix(3))))
+        #expect(waiting.waiting == "1. Add tests" && waiting.approved == nil && !waiting.isEmpty)
+        let sentBack = SessionPlan(try timeline(rows))
+        #expect(sentBack.isEmpty, "a plan sent back is nobody's plan")
+        let approved = SessionPlan(
+            try timeline(Array(rows.prefix(3)) + [(9, "answer", #"{"ask_id":"q1","option_id":"acceptEdits"}"#)]))
+        #expect(approved.waiting == nil && approved.approved == "1. Add tests")
+        #expect(SessionPlan(nil).isEmpty)
     }
 
     @Test func aPatchSplitsIntoHunksThatApplyAlone() {

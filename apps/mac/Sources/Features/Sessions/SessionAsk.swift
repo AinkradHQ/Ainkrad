@@ -3,8 +3,6 @@ import AinkradUI
 import AppKit
 import SwiftUI
 
-/// The tallest a plan to approve or an edit grows inside the ask before it scrolls; an edit opened to read whole.
-private let askPlanHeight: CGFloat = 320
 private let askDiffHeight: CGFloat = 180
 private let askDiffOpenHeight: CGFloat = 480
 /// An edit of more lines than fit in `askDiffHeight` offers "Show All".
@@ -94,7 +92,8 @@ struct AskDock: View {
     }
 
     @ViewBuilder private func answers(short useShort: Bool) -> some View {
-        ForEach(choices) { choice in
+        let more = choices.filter { $0.menu != nil }
+        ForEach(choices.filter { $0.menu == nil }) { choice in
             Button {
                 Task { await choice.run() }
             } label: {
@@ -104,30 +103,62 @@ struct AskDock: View {
             .modifier(AskKey(role: choice.role))
             .help(choice.help)
         }
+        if !more.isEmpty {
+            CoreDropdown(
+                items: more.map { choice in
+                    CoreDropdownItem(choice.menu ?? "", id: choice.id, note: choice.help, apart: choice.apart) {
+                        Task { await choice.run() }
+                    }
+                }
+            ) {
+                CoreButtonLabel("More", size: .large)
+            }
+            .help("More ways to approve")
+        }
     }
 
     /// The agent's choices, Deny first and Allow once last. For a command, and for a file change when the agent
     /// has an Accept edits mode, Ainkrad's own "always" stands in for the agent's, whose reach nobody could see.
     private var choices: [AskChoice] {
+        if ask.plan != nil { return planChoices }
         let ours = ask.kind == .execute || (changesFiles && acceptEdits != nil)
         var list = ordered.filter { !ours || Role($0.kind) != .allowAlways }.map { option in
             let role = Role(option.kind)
-            let plan = ask.plan == nil ? nil : PlanAnswer(option)
             return AskChoice(
-                id: option.id, title: Text(plan?.title ?? title(option, role)),
-                short: Text(plan?.short ?? short(option, role)), help: plan?.help ?? option.name, role: role
-            ) {
-                let taken = await model.answer(ask.id, option: option.id)
-                // "Always" on a plan also changes the session's mode: say so rather than switch silently.
-                if taken, let plan, role == .allowAlways {
-                    model.showToast(ToastItem("Approved the plan. From now on: \(plan.mode ?? option.name)"))
-                }
-            }
+                id: option.id, title: Text(title(option, role)), short: Text(short(option, role)), help: option.name,
+                role: role
+            ) { await model.answer(ask.id, option: option.id) }
         }
         if let always {
             list.insert(always, at: list.firstIndex { $0.role == .allowOnce } ?? list.endIndex)
         }
         return list
+    }
+
+    /// A plan's answers: send it back, approve and accept edits, approve. The modes that ask less sit under More,
+    /// bypass last and apart: "Yes, and bypass permissions" was a wide button beside the default (2027-01-01 walk).
+    private var planChoices: [AskChoice] {
+        let approvals = ordered.filter { [.allowOnce, .allowAlways].contains(Role($0.kind)) }.map { option in
+            (option, PlanAnswer(option))
+        }
+        let back = AskChoice(
+            id: "ainkrad.back", title: Text("Send Back…"), short: Text("Send Back…"),
+            help: "Puts the cursor in the box: say what to change and send, and it plans again", role: .rejectOnce
+        ) { model.focusBox() }
+        // The bypass answer last, whatever order the agent gave.
+        return [back]
+            + (approvals.filter { !$0.1.risky } + approvals.filter(\.1.risky)).map { option, plan in
+                AskChoice(
+                    id: option.id, title: Text(plan.title), short: Text(plan.short), help: plan.help,
+                    role: Role(option.kind), menu: plan.more ? plan.title : nil, apart: plan.risky
+                ) {
+                    let taken = await model.answer(ask.id, option: option.id)
+                    // An answer that also changes the session's mode says so rather than switch silently.
+                    if taken, let mode = plan.mode {
+                        model.showToast(ToastItem("Approved the plan. From now on: \(mode)"))
+                    }
+                }
+            }
     }
 
     private var changesFiles: Bool { [.edit, .delete, .move].contains(ask.kind) }
@@ -165,17 +196,8 @@ struct AskDock: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let plan = ask.plan, !plan.isEmpty {
-            // The plan to approve: read it here, approve below, or say what to change in the box.
-            ScrollView {
-                CoreMarkdown(plan).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(Space.s3)
-            }
-            .frame(maxHeight: askPlanHeight)
-            .fixedSize(horizontal: false, vertical: true)
-            .coreWell(radius: Radius.control)
-        }
+        // The plan itself is read whole in the side panel, or in place of the conversation: here, how it begins.
+        if let plan = ask.plan, !plan.isEmpty, model.panel != .plan { PlanExcerpt(plan: plan) }
         if let command = ask.command {
             HStack(alignment: .top, spacing: Space.s2) {
                 if ask.parts.isEmpty {
@@ -217,7 +239,9 @@ struct AskDock: View {
 
     /// What it is for: the step's title when it says more than the command or question already does.
     private var detail: String? {
-        if ask.kind == .switchMode { return "To change it, say what to change in the box and send: it plans again." }
+        if ask.kind == .switchMode {
+            return "Nothing changes until you approve. To change it, say what to change in the box and send."
+        }
         let title = ask.title.trimmingCharacters(in: .whitespaces)
         // An edit's file is named once, over its lines: the title said it again ("Edit src/a.ts").
         guard !title.isEmpty, title != ask.command, ask.diffs.isEmpty, ask.kind != nil, ask.kind != .other else {
@@ -279,6 +303,10 @@ struct PlanAnswer: Equatable {
     let help: String
     /// The mode the session is in from then on, when the answer also switches it.
     var mode: String?
+    /// Under "More" rather than a button of its own: it asks less than accepting edits does.
+    var more = false
+    /// It stops asking at all: last, and apart from the others.
+    var risky = false
 
     init(_ option: SessionTimeline.AskOption) {
         // The agent names the mode in the option's id ("acceptEdits"), or only in its words.
@@ -296,7 +324,8 @@ struct PlanAnswer: Equatable {
             case .bypass: (title, short) = ("Approve and bypass permissions", "Bypass")
             default: (title, short) = (option.name, option.name)
             }
-            mode = kind.word
+            (more, risky) = (kind != .edit, kind == .bypass)
+            mode = kind.word ?? option.name
             help =
                 kind.word.flatMap { word in ModeWords.note(word).map { "Starts on the plan in \(word): \($0)" } }
                 ?? option.name
@@ -312,6 +341,10 @@ private struct AskChoice: Identifiable {
     let short: Text
     let help: String
     let role: Role
+    /// Its title in the "More" menu, when it is there rather than a button.
+    var menu: String?
+    /// Apart from the rest of that menu.
+    var apart = false
     let run: @MainActor () async -> Void
 }
 

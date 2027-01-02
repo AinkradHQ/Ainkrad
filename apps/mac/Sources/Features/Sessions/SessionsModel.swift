@@ -324,9 +324,11 @@ final class SessionsModel {
         withAnimation(Motion.out(Motion.move)) { panel = tab }
     }
 
-    /// Shows the side panel on its last tab, or hides it (⌥⌘P).
+    /// Shows the side panel on its last tab, or hides it (⌥⌘P). A Plan with nothing in it gives way to Changes: the
+    /// panel opened on "No plan yet" over a session with changes (2027-01-01 walk).
     func togglePanel() {
-        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? lastPanel : nil }
+        let empty = lastPanel == .plan && SessionPlan(selected.flatMap { stores.histories[$0.id] }).isEmpty
+        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? (empty ? .changes : lastPanel) : nil }
     }
 
     /// The tab the panel opens on next.
