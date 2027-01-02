@@ -40,7 +40,20 @@ final class SetupModel {
     private(set) var back = false
     var linkText = "" { didSet { if linkText != oldValue { problem = nil } } }
     var address = "" { didSet { if address != oldValue { problem = nil } } }
-    var code = "" { didSet { if code != oldValue { problem = nil } } }
+    var code = "" {
+        didSet {
+            let shaped = Self.shaped(code)
+            if code != shaped { code = shaped }
+            if code != oldValue { problem = nil }
+        }
+    }
+
+    /// A pairing code the way Core writes it, `XXXX-XXXX`: capitals and digits, eight at most. The field took any
+    /// length and Core answered "wrong code" (2027-01-02 walk).
+    static func shaped(_ typed: String) -> String {
+        let kept = String(typed.uppercased().filter { $0.isLetter || $0.isNumber }.prefix(8))
+        return kept.count > 4 ? "\(kept.prefix(4))-\(kept.dropFirst(4))" : kept
+    }
     /// Cores announcing themselves on this network, and the one picked (the code page asks for its code).
     private(set) var nearby: [NearbyCore] = []
     private(set) var picked: NearbyCore?
