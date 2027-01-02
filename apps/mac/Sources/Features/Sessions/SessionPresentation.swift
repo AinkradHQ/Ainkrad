@@ -1,6 +1,7 @@
 import AinkradKit
 import AinkradUI
 import Foundation
+import OpenAPIRuntime
 
 /// Where a session stands, as people read it: the one source for every list, header, count, bell and alert. A
 /// session that still has something running is never "ready", and one that stopped short is never "to review"
@@ -95,21 +96,55 @@ extension Session {
     var needLine: String? { need.map { need in need.kind.map { "\($0): \(need.line)" } ?? need.line } }
 
     /// What the open question is about, in a few words: "Wants to edit src/auth.ts". Nil when nothing is asked.
-    var askSummary: String? { askLine(whole: false) }
-
-    /// The same with a command in full: where it can be allowed unseen (the bell), all of it is shown.
-    var askInFull: String? { askLine(whole: true) }
-
-    private func askLine(whole: Bool) -> String? {
+    var askSummary: String? {
         guard state == .asking, let call = pendingAsk?.toolCall.value else { return nil }
-        return Self.askLine(kind: call["kind"] as? String, title: call["title"] as? String, whole: whole)
+        return Self.askLine(kind: call["kind"] as? String, title: call["title"] as? String)
     }
 
-    /// Its open request can be answered in place, without reading more: a permission that offers "allow once" and a
-    /// refusal. A plan is read first.
+    /// All of what the open request would do: the whole command, or the address it would read. Nil when that isn't
+    /// known here (an edit, a tool of the agent's own, no command given): it is then opened, never answered unread
+    /// from the bell or the launcher.
+    var askInFull: String? {
+        guard let ask = openRequest else { return nil }
+        switch ask.kind {
+        case .execute: return ask.command.flatMap { $0.isEmpty ? nil : "Wants to run \($0)" }
+        // An agent names the address in the step's title, which the ask card shows under its question.
+        case .fetch: return ask.title.contains("://") ? "Wants to read a web page: \(ask.title)" : nil
+        default: return nil
+        }
+    }
+
+    /// The open request, read by the thread's own decoder, as the ask card reads it, so the two never differ.
+    private var openRequest: SessionTimeline.Ask? {
+        guard state == .asking, let pendingAsk, let json = try? JSONEncoder().encode(pendingAsk),
+            let data = try? JSONDecoder().decode(OpenAPIObjectContainer.self, from: json),
+            let row = try? SessionUpdateRow(
+                Components.Schemas.SessionUpdateRow(seq: 1, at: Date(timeIntervalSince1970: 0), kind: .ask, data: data))
+        else { return nil }
+        return SessionTimeline(rows: [row]).openAsk
+    }
+
+    /// Its open request can be answered in place, without reading more: all of it can be shown, and it offers "allow
+    /// once" and a refusal. A plan is read first.
     var answersInPlace: Bool {
-        guard state == .asking, let ask = pendingAsk, planToSendBack == nil else { return false }
-        return ask.options.contains { $0.kind == "allow_once" } && ask.options.contains { $0.kind.hasPrefix("reject") }
+        planToSendBack == nil && askInFull != nil && answerOption(allow: true) != nil
+            && answerOption(allow: false) != nil
+    }
+
+    /// What the bell shows whole above "Deny" and "Allow once": nil when the request isn't answered in place, or is
+    /// too long to read there (it is then opened).
+    var askOnTheBell: String? {
+        // ponytail: a fixed length, not a measured height; the launcher measures its own box.
+        guard answersInPlace, let whole = askInFull, whole.count <= 400 else { return nil }
+        return whole
+    }
+
+    /// The option "Allow once" or "Deny" sends, nil when the request offers none: an allow is never an "always", and a
+    /// deny is never an approval.
+    func answerOption(allow: Bool) -> String? {
+        let options = pendingAsk?.options ?? []
+        if allow { return options.first { $0.kind == "allow_once" }?.optionId }
+        return (options.first { $0.kind == "reject_once" } ?? options.first { $0.kind.hasPrefix("reject") })?.optionId
     }
 
     /// The open question asks to change files (an edit, delete or move), not to run a command or read a page.
@@ -125,9 +160,8 @@ extension Session {
         return (ask.askId, back.optionId)
     }
 
-    /// One sentence for what an ask wants, used by the row, the bell and the ask card alike. `whole`: a command
-    /// is not cut.
-    nonisolated static func askLine(kind: String?, title: String?, whole: Bool = false) -> String {
+    /// One sentence for what an ask wants, used by the row, the bell and the ask card alike.
+    nonisolated static func askLine(kind: String?, title: String?) -> String {
         let title = title.flatMap { $0.isEmpty ? nil : $0 }
         switch kind {
         case "edit", "delete", "move": return title.map { "Wants to \($0.lowercasedFirst)" } ?? "Wants to change files"
@@ -135,7 +169,7 @@ extension Session {
         case "execute":
             let command = title?.trimmingCharacters(in: CharacterSet(charactersIn: "` ")) ?? ""
             guard !command.isEmpty, command != "Terminal" else { return "Wants to run a command" }
-            return "Wants to run \(command.count > 60 && !whole ? String(command.prefix(59)) + "…" : command)"
+            return "Wants to run \(command.count > 60 ? String(command.prefix(59)) + "…" : command)"
         case "fetch": return "Wants to read a web page"
         case "switch_mode": return "Has a plan, and wants to start on it"
         default: return title.map { "Asks: \($0)" } ?? "Asks you something"

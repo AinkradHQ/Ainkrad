@@ -32,6 +32,10 @@ private struct LauncherPanel: View {
     @State private var query = ""
     /// The selected row's entry, so a row that sorts ahead never puts another command under Return.
     @State private var picked: String?
+    /// When `picked` last changed: a click right after can't answer.
+    @State private var pickedAt = Date.distantPast
+    /// The height of the whole command in the box, and the row it was measured for.
+    @State private var measured: (row: String, height: CGFloat)?
     /// When the keyboard last moved the selection: rows scrolling under a still pointer must not take it back.
     @State private var keyAt = Date.distantPast
     @Namespace private var glide
@@ -43,7 +47,7 @@ private struct LauncherPanel: View {
 
     var body: some View {
         let rows = rows
-        let at = selection(rows)
+        let at = Launcher.selection(rows, picked: picked)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.s3) {
                 AinkradMark().frame(width: 22, height: 22)
@@ -57,7 +61,7 @@ private struct LauncherPanel: View {
                 .coreFont(size: MacTextSize.large)
                 .foregroundStyle(GlassInk.primary)
                 .focused($typing)
-                .onSubmit { run(at.map { rows[$0] }) }
+                .onSubmit { if let at { press(rows[at], selected: true) } }
                 .onKeyPress(.downArrow) { move(1, rows) }
                 .onKeyPress(.upArrow) { move(-1, rows) }
                 .accessibilityLabel("Go to or do anything")
@@ -76,16 +80,16 @@ private struct LauncherPanel: View {
                 }
             }
             // Under the list, so the rows never move when the box appears or grows.
-            if let at, let ask = rows[at].entry.ask { command(ask) }
+            if let at, let ask = rows[at].entry.ask { command(ask, row: rows[at].id) }
             footer
         }
         .frame(width: 640)
         .coreFrame(radius: Radius.pane + Space.s1)
         .onAppear {
             typing = true
-            picked = rows.first?.id
+            pickFirst(rows)
         }
-        .onChange(of: query) { picked = self.rows.first?.id }
+        .onChange(of: query) { pickFirst(self.rows) }
         .coreEscape {
             shell.launcherOpen = false
             return true
@@ -97,19 +101,26 @@ private struct LauncherPanel: View {
     static let fieldHeight: CGFloat = 60
 
     /// All of the command the selected Allow or Deny row answers: the row itself has room for one line.
-    private func command(_ text: String) -> some View {
-        let words = Text(text).coreFont(size: MacTextSize.detail, design: .monospaced)
-            .foregroundStyle(GlassInk.primary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        return ViewThatFits(in: .vertical) {
-            words
-            VStack(alignment: .leading, spacing: Space.s1) {
-                ScrollView { words }
-                Text("More of the command follows. Scroll to read it.").coreFont(size: MacTextSize.meta)
-                    .foregroundStyle(GlassInk.secondary)
+    private func command(_ text: String, row: String) -> some View {
+        let height = measured?.row == row ? measured?.height : nil
+        return VStack(alignment: .leading, spacing: Space.s1) {
+            ScrollView {
+                Text(text).coreFont(size: MacTextSize.detail, design: .monospaced)
+                    .foregroundStyle(GlassInk.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        measured = (row, $0)
+                    }
+            }
+            .frame(height: min(height ?? Self.commandHeight, Self.commandHeight))
+            .id(row)
+            if let height, height > Self.commandHeight {
+                Text("This command is longer than the box. Return opens its AI Session.")
+                    .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.secondary)
             }
         }
-        .modifier(CapHeight(max: Self.commandHeight))
         .padding(Space.s3)
         .coreWell(radius: Radius.control)
         .padding(.horizontal, Space.s2)
@@ -136,11 +147,9 @@ private struct LauncherPanel: View {
                             GroupTitle(text: row.entry.group.title)
                         }
                         Item(row: row, on: n == at, glide: glide) {
-                            if Date().timeIntervalSince(keyAt) > 0.3 { picked = row.id }
+                            if Date().timeIntervalSince(keyAt) > 0.3 { pick(Launcher.hover(row.entry, picked: picked)) }
                         } action: {
-                            // A click on an Allow or Deny row that isn't selected only shows its command.
-                            picked = row.id
-                            if n == at || !row.entry.answers { run(row) }
+                            press(row, selected: n == at, clickedAfter: Date().timeIntervalSince(pickedAt))
                         }
                     }
                     .id(row.id)
@@ -186,21 +195,36 @@ private struct LauncherPanel: View {
         return height
     }
 
-    /// The selected row; when its entry is gone, the first row that answers nothing.
-    private func selection(_ rows: [LauncherRow]) -> Int? {
-        rows.firstIndex { $0.id == picked } ?? rows.firstIndex { !$0.entry.answers }
-    }
-
     private func move(_ step: Int, _ rows: [LauncherRow]) -> KeyPress.Result {
         guard !rows.isEmpty else { return .handled }
         keyAt = Date()
-        let next = selection(rows).map { ($0 + step + rows.count) % rows.count }
-        picked = rows[next ?? (step > 0 ? 0 : rows.count - 1)].id
+        let next = Launcher.selection(rows, picked: picked).map { ($0 + step + rows.count) % rows.count }
+        pick(rows[next ?? (step > 0 ? 0 : rows.count - 1)].id)
         return .handled
     }
 
-    private func run(_ row: LauncherRow?) {
-        guard let row else { return }
+    private func pick(_ id: String?) {
+        guard id != picked else { return }
+        picked = id
+        pickedAt = Date()
+    }
+
+    private func pickFirst(_ rows: [LauncherRow]) {
+        pick(Launcher.selection(rows, picked: nil).map { rows[$0].id })
+    }
+
+    /// Return, or a click `clickedAfter` seconds after the selection last moved.
+    private func press(_ row: LauncherRow, selected: Bool, clickedAfter: TimeInterval? = nil) {
+        let whole = measured.map { $0.row == row.id && $0.height <= Self.commandHeight } == true
+        switch Launcher.press(row.entry, selected: selected, shownWhole: whole, clickedAfter: clickedAfter) {
+        case .run: run(row)
+        case .select: pick(row.id)
+        case .ignore: break
+        case .open(let session): shell.perform(.openSession(id: session))
+        }
+    }
+
+    private func run(_ row: LauncherRow) {
         switch row.entry.target {
         case .route(let route): shell.go(route)
         case .action(let action): shell.perform(action)
@@ -217,14 +241,6 @@ private struct LauncherPanel: View {
             brain.show(project)
             brain.toggle(id)
             shell.go(.brain)
-        case .answer(let id, let ask, let allow):
-            shell.launcherOpen = false
-            // The bell drops it at once, as it does for its own buttons.
-            shell.asks?.removeAll { $0.id == id }
-            Task {
-                let problem = await sessions.answerFromBell(id, allow: allow, ask: ask)
-                shell.toast = ToastItem(problem ?? (allow ? "Allowed once" : "Denied"), kind: .info)
-            }
         }
     }
 }

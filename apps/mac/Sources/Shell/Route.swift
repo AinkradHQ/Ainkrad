@@ -70,7 +70,7 @@ enum ShellAction: Hashable, Sendable {
     /// ⌃⌘H from anywhere, ⌘N in Hosts: the Add Host sheet.
     case addHost
     /// Answer an open question: allow once, or reject.
-    case answer(id: String, allow: Bool)
+    case answer(id: String, ask: String, allow: Bool)
     /// Open one AI Session in its window.
     case openSession(id: String)
     /// Open Decisions on one waiting decision.

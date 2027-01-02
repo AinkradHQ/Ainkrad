@@ -37,9 +37,9 @@ final class ShellFeed {
         shell.asks =
             sessions.filter(\.needsYou).map { session in
                 // A request that can be answered right there shows all of what it would run.
-                let inPlace = session.answersInPlace
-                var row = item(session, title: (inPlace ? session.askInFull : nil) ?? session.needLine ?? session.title)
-                row.answerable = inPlace
+                let whole = session.askOnTheBell
+                var row = item(session, title: whole ?? session.needLine ?? session.title)
+                row.request = whole == nil ? nil : session.pendingAsk?.askId
                 return row
             } + checks.map { item($0, title: "\($0.checksLabel() ?? ""): \($0.title)") } + decisions.map { item($0) }
         shell.ready = sessions.count { $0.archived != true && $0.phase == .ready }

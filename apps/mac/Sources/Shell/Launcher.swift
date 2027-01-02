@@ -29,8 +29,6 @@ struct LauncherEntry: Identifiable, Equatable {
         case terminal(String)
         case project(String)
         case memory(String, project: String?)
-        /// Allow once or Deny for one request of one AI Session: the request that was on show, not a later one.
-        case answer(session: String, ask: String, allow: Bool)
     }
 
     let id: String
@@ -60,7 +58,7 @@ struct LauncherEntry: Identifiable, Equatable {
     }
 
     /// An Allow or Deny row.
-    var answers: Bool { if case .answer = target { true } else { false } }
+    var answers: Bool { if case .action(.answer) = target { true } else { false } }
 
     /// A note or a memory: whole sentences, where initials and scattered letters fit almost anything.
     var prose: Bool {
@@ -95,19 +93,18 @@ enum Launcher {
                 keywords: ["screen", "open"], target: .route(route))
         }
         // What needs an answer first, then every command, with its keys: anything the app does is a few letters away.
-        for row in shell.asks ?? [] where row.answerable {
-            // The name, the command and the request's id come from one record, so they can't disagree.
-            guard let session = stores?.sessions[row.id], let request = session.pendingAsk,
-                asks(query, for: session.title)
+        for row in shell.asks ?? [] {
+            // All from the session's own record: the bell's row follows it a task later.
+            guard let session = stores?.sessions[row.id], session.answersInPlace, let command = session.askInFull,
+                let request = session.pendingAsk?.askId
             else { continue }
-            for allow in [true, false] {
+            for allow in [true, false] where asks(query, for: session.title, allow: allow) {
                 all.append(
                     LauncherEntry(
-                        id: "do.\(allow ? "allow" : "deny").\(row.id).\(request.askId)",
+                        id: "do.\(allow ? "allow" : "deny").\(row.id).\(request)",
                         title: "\(allow ? "Allow once" : "Deny"): \(session.title)",
-                        symbol: allow ? "bubble.left" : "xmark", group: .act, keywords: verbs,
-                        target: .answer(session: row.id, ask: request.askId, allow: allow),
-                        ask: session.askInFull ?? row.title))
+                        symbol: allow ? "bubble.left" : "xmark", group: .act, keywords: verbs(allow: allow) + ["once"],
+                        target: .action(.answer(id: row.id, ask: request, allow: allow)), ask: command))
             }
         }
         for ask in shell.asks ?? [] {
@@ -186,20 +183,48 @@ enum Launcher {
         return rows
     }
 
-    static let verbs = ["allow", "approve", "deny"]
+    /// The words that ask for each answer. Neither is offered for the other's.
+    private static func verbs(allow: Bool) -> [String] { allow ? ["allow", "approve"] : ["deny"] }
 
-    /// A waiting command is answered from here only when asked for: a whole verb ("allow", "approve", "deny"), with any
-    /// other words naming its AI Session, or the session's full title. Less than that ("all" on the way to "All Notes",
-    /// "port") listed "Allow once", one Return from approving a command nobody had read (2027-01-01 walk).
-    static func asks(_ query: String, for session: String) -> Bool {
+    /// A waiting command is answered from here only when asked for: a whole verb of that answer, with any other words
+    /// naming its AI Session, or the session's full title. Less than that ("all" on the way to "All Notes", "port")
+    /// listed "Allow once", one Return from approving a command nobody had read (2027-01-01 walk).
+    static func asks(_ query: String, for session: String, allow: Bool) -> Bool {
         let split = { (text: String) in text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
         let name = split(session)
         let words = split(query)
         if !name.isEmpty && words == name { return true }
+        let verbs = verbs(allow: allow)
         let known = { (word: String) in
-            Launcher.verbs.contains(word) || word == "once" || name.contains { $0.hasPrefix(word) }
+            verbs.contains(word) || word == "once" || name.contains { $0.hasPrefix(word) }
         }
         return words.contains(where: verbs.contains) && words.allSatisfy(known)
+    }
+
+    /// The selected row: the picked entry while it is listed, else the first row that answers nothing. An Allow or
+    /// Deny is never selected for the person.
+    static func selection(_ rows: [LauncherRow], picked: String?) -> Int? {
+        rows.firstIndex { $0.id == picked } ?? rows.firstIndex { !$0.entry.answers }
+    }
+
+    /// What the pointer moving onto a row selects: never an Allow or Deny, which would put it under Return.
+    static func hover(_ entry: LauncherEntry, picked: String?) -> String? { entry.answers ? picked : entry.id }
+
+    enum Press: Equatable {
+        case run, select, ignore
+        /// The command isn't on screen whole: read it in its AI Session.
+        case open(session: String)
+    }
+
+    /// What Return, or a click `clickedAfter` seconds after the row was selected, does. An Allow or Deny answers only
+    /// once selected, with its command whole in the box.
+    static func press(
+        _ entry: LauncherEntry, selected: Bool, shownWhole: Bool, clickedAfter: TimeInterval? = nil
+    ) -> Press {
+        guard case .action(.answer(let session, _, _)) = entry.target else { return .run }
+        guard selected else { return .select }
+        if let clickedAfter, clickedAfter < 0.5 { return .ignore }
+        return shownWhole ? .run : .open(session: session)
     }
 
     /// Lore from anywhere: New Note, Today's Note, All Notes, and a full-text search for what was typed.
@@ -245,7 +270,6 @@ enum Launcher {
         if words.isEmpty {
             return entries.sorted { $0.group < $1.group }.map { LauncherRow(entry: $0, matched: []) }
         }
-        let verb = words.contains(where: verbs.contains)
         var hits: [LauncherRow] = []
         for e in entries {
             var total = 0.0
@@ -265,8 +289,8 @@ enum Launcher {
                     break
                 }
             }
-            // Without a whole verb an answer never leads: it sorts under everything else that fits.
-            if e.answers && !verb { total = -1 }
+            // An answer never leads: it sorts under everything else that fits, and the arrows reach it.
+            if e.answers { total = -1 }
             if ok { hits.append(LauncherRow(entry: e, matched: at, score: total, loose: loose)) }
         }
         // "Search notes for …" holds whatever was typed, so it doesn't count as a fit.

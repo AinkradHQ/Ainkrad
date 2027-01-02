@@ -1,6 +1,5 @@
 import AinkradKit
 import Foundation
-import OpenAPIRuntime
 import Testing
 
 @testable import AinkradMac
@@ -38,60 +37,6 @@ struct LauncherTests: BrainFixtures {
             return nil
         }
         #expect(routes == Route.allCases)
-    }
-
-    /// A session whose agent waits for permission to run `command`.
-    private func asking(_ id: String, _ title: String, command: String) throws -> Session {
-        Session(
-            id: id, projectId: "p1", runnerId: "r", agent: "claude", title: title, state: .asking, branch: nil,
-            branches: [], mode: nil,
-            pendingAsk: .init(
-                askId: "ask-\(id)",
-                toolCall: try OpenAPIObjectContainer(unvalidatedValue: ["kind": "execute", "title": command]),
-                options: []),
-            usage: .init(input: 0, output: 0, costUsd: nil), error: nil, archived: false, createdAt: now,
-            updatedAt: now)
-    }
-
-    @Test func doHoldsTheActions() throws {
-        let shell = ShellModel()
-        let stores = CoreStores()
-        stores.sessions.upsert(try asking("a", "Lumen", command: "npm install"))
-        // Only a permission request is allowed from here: a blocked session has nothing to allow.
-        shell.asks = [
-            ShellItem(id: "a", title: "Wants to run npm install", detail: "Lumen", answerable: true),
-            ShellItem(id: "b", title: "Blocked: its account is at its limit", detail: "Lumen"),
-        ]
-        let titles = Launcher.entries(shell, stores: stores).filter { $0.group == .act }.map(\.title)
-        let commands = ShellShortcut.allCases.filter { $0.route == nil && $0 != .goTo }.map(\.title)
-        #expect(titles == commands, "nothing is allowed until it is asked for")
-        let asked = Launcher.entries(shell, stores: stores, query: "allow").filter { $0.group == .act }
-        #expect(asked.prefix(2).map(\.title) == ["Allow once: Lumen", "Deny: Lumen"])
-        #expect(asked.first?.ask == "Wants to run npm install")
-        #expect(asked.first?.target == .answer(session: "a", ask: "ask-a", allow: true))
-    }
-
-    @Test func aWaitingCommandIsAnsweredOnlyByAWholeVerbOrTheSessionsFullName() {
-        let name = "Fix the new API port and all the tests"
-        for query in ["allow", "deny", "approve", "allow once", "allow port", "deny api", name.lowercased()] {
-            #expect(Launcher.asks(query, for: name), "\(query)")
-        }
-        for query in ["", "a", "all", "api", "the", "port", "new", "fix", "allo", "allow monorepo", "once"] {
-            #expect(!Launcher.asks(query, for: name), "\(query)")
-        }
-    }
-
-    @Test func anAnswerRowIsFirstOnlyAfterAWholeVerb() throws {
-        let shell = ShellModel()
-        let stores = CoreStores()
-        stores.sessions.upsert(try asking("a", "All the ports", command: "rm -rf build"))
-        shell.asks = [ShellItem(id: "a", title: "Wants to run rm -rf build", detail: "Lumen", answerable: true)]
-        let first = { (query: String) in
-            Launcher.rank(Launcher.entries(shell, stores: stores, query: query), query: query).first?.entry.answers
-        }
-        #expect(first("all") == false)
-        #expect(first("all the ports") == false)
-        #expect(first("allow") == true)
     }
 
     @Test func aLongMemoryIsNotFoundByInitialsOrScatteredLetters() {
@@ -149,31 +94,6 @@ struct LauncherTests: BrainFixtures {
         #expect(all.contains(.terminal("harbor shell")))
         #expect(all.contains(.project("p1")))
         #expect(found("monorepo decisions").contains(.action(.lore(.open("n1")))))
-    }
-
-    /// What the bell and the launcher answer in place: a permission, with all of its command. A plan is read first.
-    @Test func onlyAPermissionIsAnsweredInPlace() throws {
-        let at = Date(timeIntervalSince1970: 1_797_087_600)
-        let long = "cd packages/app && pnpm install --frozen-lockfile && pnpm test --filter onboarding"
-        var command = Session(
-            id: "a", projectId: "p1", runnerId: "r", agent: "claude", title: "Task", state: .asking, branch: nil,
-            branches: [], mode: nil,
-            pendingAsk: .init(
-                askId: "ask-1",
-                toolCall: try OpenAPIObjectContainer(unvalidatedValue: ["kind": "execute", "title": long]),
-                options: [
-                    .init(optionId: "yes", name: "Allow", kind: "allow_once"),
-                    .init(optionId: "no", name: "Deny", kind: "reject_once"),
-                ]),
-            usage: .init(input: 0, output: 0, costUsd: nil), error: nil, archived: false, createdAt: at, updatedAt: at)
-        #expect(command.answersInPlace)
-        #expect(command.askInFull == "Wants to run \(long)")
-        #expect(command.askSummary?.hasSuffix("…") == true)
-        command.pendingAsk?.toolCall = try OpenAPIObjectContainer(unvalidatedValue: ["kind": "switch_mode"])
-        #expect(!command.answersInPlace)
-        command.pendingAsk = nil
-        command.state = .interrupted
-        #expect(!command.answersInPlace)
     }
 
     @Test func bestHitLeadsAndItsGroupComesFirst() {

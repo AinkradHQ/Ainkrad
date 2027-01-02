@@ -180,18 +180,29 @@ struct ShellModelTests {
     @Test func answeringRemovesTheQuestionAndClosesTheLauncher() async {
         let shell = ShellModel()
         shell.asks = items(2)
+        shell.asks?[0].request = "ask-0"
         shell.launcherOpen = true
-        let sent = AsyncStream<(String, Bool)>.makeStream()
-        shell.answerAsk = { id, allow in
-            sent.continuation.yield((id, allow))
+        let sent = AsyncStream<(String, String, Bool)>.makeStream()
+        shell.answerAsk = { id, request, allow in
+            sent.continuation.yield((id, request, allow))
             return nil
         }
-        shell.perform(.answer(id: "0", allow: true))
-        #expect(shell.asks?.map(\.id) == ["1"])
+        shell.perform(.answer(id: "0", ask: "ask-0", allow: true))
         #expect(!shell.launcherOpen)
         var iterator = sent.stream.makeAsyncIterator()
         let answer = await iterator.next()
-        #expect(answer?.0 == "0" && answer?.1 == true)
+        #expect(answer?.0 == "0" && answer?.1 == "ask-0" && answer?.2 == true)
+        #expect(await until { shell.asks?.map(\.id) == ["1"] })
+    }
+
+    @Test func aRefusedAnswerLeavesTheQuestionOnTheBell() async {
+        let shell = ShellModel()
+        shell.asks = items(1)
+        shell.asks?[0].request = "ask-0"
+        shell.answerAsk = { _, _, _ in "It asks something else now." }
+        shell.perform(.answer(id: "0", ask: "ask-0", allow: true))
+        #expect(await until { shell.toast != nil })
+        #expect(shell.asks?.map(\.id) == ["0"])
     }
 
     @Test func openingASessionGoesToAISessions() {

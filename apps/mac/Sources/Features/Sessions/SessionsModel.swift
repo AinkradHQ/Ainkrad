@@ -302,7 +302,7 @@ final class SessionsModel {
         // A mode that wouldn't have asked answers what waits now: Bypass any ask, an edits-on-its-own mode only a
         // file change.
         let answers = kind == .bypass || ([.auto, .edit].contains(kind) && session.asksToChangeFiles)
-        if answers, session.pendingAsk != nil { _ = await answerFromBell(id, allow: true) }
+        if answers, let ask = session.pendingAsk { _ = await answerFromBell(id, allow: true, ask: ask.askId) }
     }
 
     /// Changes one of the open session's agent settings, like its model; the agent reports the result.
@@ -410,21 +410,22 @@ final class SessionsModel {
         if await startAgain(session, text) { await edit(id, .init(archived: true)) }
     }
 
-    /// Answers a session's open request from outside its window (the bell): allow once, or deny once. Returns why
-    /// it failed, if it did. `askID` is the request that was on show: a later one is never answered unread.
-    func answerFromBell(_ id: String, allow: Bool, ask askID: String? = nil) async -> String? {
-        guard let ask = stores.sessions[id]?.pendingAsk else { return "It no longer asks anything." }
-        if let askID, askID != ask.askId { return "It asks something else now. Open the AI Session to read it." }
-        let wanted = allow ? "allow_once" : "reject_once"
-        let option =
-            ask.options.first { $0.kind == wanted }
-            ?? (allow ? ask.options.first : ask.options.last)
-        guard let option, let connection = connection() else { return "This Mac isn't connected to a Core yet." }
+    /// Answers a session's request from outside its window (the bell, the launcher): allow once, or deny once. Returns
+    /// why it failed, if it did. `askID` is the request that was on show: a later one is never answered unread.
+    func answerFromBell(_ id: String, allow: Bool, ask askID: String) async -> String? {
+        guard let session = stores.sessions[id], let ask = session.pendingAsk else {
+            return "It no longer asks anything."
+        }
+        guard ask.askId == askID else { return "It asks something else now. Open the AI Session to read it." }
+        guard let option = session.answerOption(allow: allow) else {
+            return "It offers no “\(allow ? "Allow once" : "Deny")”. Open the AI Session to answer it."
+        }
+        guard let connection = connection() else { return "This Mac isn't connected to a Core yet." }
         answered.insert(ask.askId)
         do {
             _ = try await connection.call { core in
                 try await core.answerSession(
-                    path: .init(id: id), body: .json(.init(askId: ask.askId, optionId: option.optionId))
+                    path: .init(id: id), body: .json(.init(askId: ask.askId, optionId: option))
                 ).accepted
             }
             return nil

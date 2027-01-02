@@ -118,7 +118,7 @@ final class ShellModel {
     /// Bumped by Add Host…: Hosts answers it by opening its sheet.
     private(set) var addHostRequest = 0
     /// Answers an AI Session's open question (its id, allow or reject), returning why it failed; set by the app.
-    @ObservationIgnored var answerAsk: (@MainActor (String, Bool) async -> String?)?
+    @ObservationIgnored var answerAsk: (@MainActor (String, String, Bool) async -> String?)?
     /// Makes a terminal at once (false) or opens the New Terminal sheet (true); set by the app.
     @ObservationIgnored var newTerminal: (@MainActor (Bool) -> Void)?
     /// Opens one AI Session; set by the app.
@@ -410,13 +410,13 @@ final class ShellModel {
         case .addHost:
             addHostRequest += 1
             go(.hosts)
-        case .answer(let id, let allow):
-            // The bell drops it at once; the list then follows Core's updates.
-            asks?.removeAll { $0.id == id }
+        case .answer(let id, let request, let allow):
             Task {
-                if let problem = await answerAsk?(id, allow) {
+                if let problem = await answerAsk?(id, request, allow) {
                     toast = ToastItem(problem, kind: .info)
                 } else {
+                    // Only an answer that went out takes the row off: a refused or failed one still waits.
+                    asks?.removeAll { $0.id == id && $0.request == request }
                     say(allow ? "Allowed once" : "Denied")
                 }
             }

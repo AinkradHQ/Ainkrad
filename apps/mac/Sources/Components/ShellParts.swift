@@ -7,9 +7,11 @@ struct ShellItem: Identifiable, Equatable, Sendable {
     let title: String
     /// The quiet second line: "Harbor · claude · studio".
     let detail: String
-    /// A permission request that can be answered where it is listed: the bell's Deny and Allow once, the launcher's
-    /// Allow once. A question, a plan, a blocked or failed session and failed checks are opened instead.
-    var answerable = false
+    /// The id of a permission request that can be answered where it is listed (the bell's Deny and Allow once): the
+    /// answer goes to the request that was shown. A question, a plan, a blocked or failed session and failed checks
+    /// are opened instead.
+    var request: String?
+    var answerable: Bool { request != nil }
     /// A decision that waits for the person (a machine, an account, a model, a lesson), not a session: opening the
     /// row opens Decisions on it.
     var decision: String?
@@ -61,8 +63,8 @@ struct EmptyLine: View {
 /// An item's name over its detail, one line each.
 struct ItemLabel: View {
     let item: ShellItem
-    /// The most lines the title takes: more than one where what it says must be read whole (the bell).
-    var titleLines = 1
+    /// The most lines the title takes; nil where what it says must be read whole (a request answered on the bell).
+    var titleLines: Int? = 1
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(item.title).coreFont(size: MacTextSize.body, weight: .medium).lineLimit(titleLines)

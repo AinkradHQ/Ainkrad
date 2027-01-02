@@ -23,21 +23,21 @@ struct BellGlance: View {
         let label = Button {
             shell.perform(open)
         } label: {
-            ItemLabel(item: ask, titleLines: ask.answerable ? 4 : 2)
+            ItemLabel(item: ask, titleLines: ask.answerable ? nil : 2)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(CoreQuietPressStyle())
         .help("Open it: \(ask.title)")
         Group {
-            if ask.answerable {
+            if let request = ask.request {
                 // The buttons sit under the words: beside them, a command was cut to "Wants to run cd harbor…".
                 VStack(alignment: .trailing, spacing: Space.s2) {
                     label
                     HStack(spacing: Space.s2) {
-                        Button("Deny") { shell.perform(.answer(id: ask.id, allow: false)) }
+                        Button("Deny") { shell.perform(.answer(id: ask.id, ask: request, allow: false)) }
                             .buttonStyle(CoreButtonStyle(.secondary))
                             .help("Deny it this once")
-                        Button("Allow once") { shell.perform(.answer(id: ask.id, allow: true)) }
+                        Button("Allow once") { shell.perform(.answer(id: ask.id, ask: request, allow: true)) }
                             .buttonStyle(CoreButtonStyle(.prominent))
                             .help("Allow it this once")
                     }

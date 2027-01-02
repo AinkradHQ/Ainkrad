@@ -135,7 +135,7 @@ struct SessionPiecesShotsTests {
         shell.asks = [
             ShellItem(
                 id: "s1", title: "Wants to run \(command)", detail: "Lanterna · Claude Code · studio-mac",
-                answerable: true),
+                request: "ask-1"),
             ShellItem(
                 id: "s2", title: "Blocked: its account is at its usage limit", detail: "Lanterna · Codex · studio-mac"),
             ShellItem(

@@ -354,7 +354,7 @@ struct DeviceNode: View {
 
 /// Proposes at most `max` points of height to its content and takes the content's own height: room for `ViewThatFits`
 /// to choose within, without the empty band a `.frame(maxHeight:)` leaves when it is offered more.
-struct CapHeight: ViewModifier {
+private struct CapHeight: ViewModifier {
     let max: CGFloat
 
     func body(content: Content) -> some View { Cap(max: max) { content } }
