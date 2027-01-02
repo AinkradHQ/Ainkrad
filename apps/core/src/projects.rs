@@ -1,11 +1,13 @@
 //! Projects: each write and its `project.*` event commit together.
 
 use ainkrad_protocol::api;
+use ainkrad_protocol::api::tools::{self, TOOLS};
 use ainkrad_protocol::ids::ProjectId;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::validation::Sometimes;
 
+use crate::http::errors::problem;
 use crate::http::handlers::project_repos::NewRepo;
 use crate::http::handlers::projects::{EditProject, NewProject};
 use crate::models::Project;
@@ -70,11 +72,28 @@ pub async fn edit(project: &mut Project, mut input: EditProject) -> laravel::Res
     {
         input.default_branch = Sometimes::Present(Some(found));
     }
+    // The person's own list of tools, or null to follow the repos again.
+    let mut needs = std::mem::replace(&mut input.needs, Sometimes::Missing);
+    if matches!(input.needs_own, Sometimes::Present(false)) {
+        needs = Sometimes::Present(None);
+    }
+    if let Some(unknown) = (needs.present().iter().copied().flatten().flatten())
+        .find(|tool| !TOOLS.contains(&tool.as_str()))
+    {
+        return Err(problem(
+            422,
+            format!("Ainkrad doesn't look for `{unknown}` yet."),
+        ));
+    }
     let url = std::mem::replace(&mut input.repo_url, Sometimes::Missing);
     let branch = std::mem::replace(&mut input.default_branch, Sometimes::Missing);
     let first_changed = url.present().is_some() || branch.present().is_some();
     db::transaction(async |_| {
         update!(project { ..input }).await?;
+        if let Sometimes::Present(needs) = needs {
+            let needs = needs.map(|needs| serde_json::json!(needs));
+            update!(project { needs }).await?;
+        }
         if first_changed {
             project_repos::edit_first(project, url, branch).await?;
         }
@@ -99,6 +118,34 @@ pub async fn delete(project: &mut Project) -> laravel::Result<()> {
             serde_json::json!({ "id": project.id }),
         )
         .await?;
+        Ok(())
+    })
+    .await
+}
+
+/// Keeps what the repos of `project` say it needs, from their `languages` on GitHub, and tells
+/// the apps when that changed. Nothing changes while no repo could be read.
+// ponytail: one repo of several that GitHub refuses for a moment takes its tools off the list
+// until the next read; keep each repo's own list if that ever shows.
+pub async fn read_needs(project: &mut Project, facts: &api::ProjectFacts) -> laravel::Result<()> {
+    let mut repos = (facts.repos.iter()).filter(|repo| repo.fetch_state == api::FetchState::Ok);
+    let Some(first) = repos.next() else {
+        return Ok(());
+    };
+    let said: Vec<&str> = (std::iter::once(first).chain(repos))
+        .flat_map(|repo| &repo.languages)
+        .filter_map(|language| tools::for_language(&language.name))
+        .collect();
+    let needs: Vec<&str> = (TOOLS.into_iter())
+        .filter(|tool| said.contains(tool))
+        .collect();
+    let read = serde_json::json!(needs);
+    if project.needs_read.as_ref() == Some(&read) {
+        return Ok(());
+    }
+    db::transaction(async |_| {
+        update!(project { needs_read: read }).await?;
+        event_log::append("project.updated", &project.id, &project.to_api()).await?;
         Ok(())
     })
     .await

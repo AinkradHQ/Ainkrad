@@ -1,7 +1,7 @@
 //! Which machine an AI Session runs on: the one the person asked for, else among the online
-//! machines with the agent ready and no update waiting, one that isn't short of memory, then the
-//! one with the most free slots, then one that ran the project before (its repos are there
-//! already).
+//! machines with the agent ready and no update waiting, one that has every tool the project
+//! needs, then one that isn't short of memory, then the one with the most free slots, then one
+//! that ran the project before (its repos are there already).
 
 use ainkrad_decide::{Candidate, Choice, Ranking, Rules};
 use laravel::db;
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Kind;
 use crate::hub::Hub;
-use crate::models::{Device, Kind as DeviceKind, Level, Session, State};
+use crate::models::{Device, Kind as DeviceKind, Level, Project, Session, State};
 
 /// The kind.
 pub const KIND: Kind = Kind {
@@ -46,6 +46,10 @@ pub struct Machine {
     /// It is short of memory right now; facts stored before Core knew say it isn't.
     #[serde(default)]
     pub low_memory: bool,
+    /// The tools the project needs that it didn't find; none for a machine from before it
+    /// reported its tools, and in facts stored before Core knew.
+    #[serde(default)]
+    pub lacks: Vec<String>,
     /// Its slots less the sessions busy on it.
     pub free_slots: i64,
     /// A session of the project ran on it.
@@ -115,10 +119,26 @@ fn rules(agent: &str) -> Rules<Machine> {
                     .then(|| "It needs an update first".to_owned())
             },
         )
+        // A machine without a tool the project needs is picked only when none has them all: a Go
+        // test run went to a machine with no Go (2027-01-01 walk).
+        .score("has_tools", |machine| i64::from(machine.lacks.is_empty()))
         // Load before slots: a laptop deep in swap with two free slots is the worse choice.
         .score("has_memory", |machine| i64::from(!machine.low_memory))
         .score("free_slots", |machine| machine.free_slots)
         .score("ran_project", |machine| i64::from(machine.ran_project))
+}
+
+/// The tools `project` needs.
+pub(crate) async fn needs(project: &str) -> laravel::Result<Vec<String>> {
+    Ok((Project::find(project).await?).map_or_else(Vec::new, |project| project.needed()))
+}
+
+/// Of `needs`, the tools `runner` didn't find; none for a machine from before it reported them.
+pub(crate) fn lacks(runner: &Device, needs: &[String]) -> Vec<String> {
+    (runner.to_runner(true).tools.iter())
+        .flat_map(|tools| needs.iter().filter(|tool| !tools.contains(tool)))
+        .cloned()
+        .collect()
 }
 
 /// Of the machines `ids`, those `project` ran on before: a session of it that the person still
@@ -167,6 +187,7 @@ pub async fn facts(
         .get()
         .await?;
     let ran = ran(&ids, project).await?;
+    let needs = needs(project).await?;
     let machines = (runners.iter())
         .map(|runner| {
             let held = busy
@@ -184,6 +205,7 @@ pub async fn facts(
                     .any(|info| info.id == agent && info.ready),
                 needs_update: runner.outdated() || runner.waits_to_update(),
                 low_memory: runner.low_memory == Some(true),
+                lacks: lacks(runner, &needs),
                 free_slots: i64::from(runner.slots.unwrap_or(1))
                     - i64::try_from(held).unwrap_or(i64::MAX),
                 ran_project: ran.contains(&runner.id),
@@ -212,6 +234,7 @@ mod tests {
             agent_ready: true,
             needs_update: false,
             low_memory: false,
+            lacks: vec![],
             free_slots,
             ran_project: false,
         }
@@ -235,6 +258,24 @@ mod tests {
         assert_eq!(
             (decider, ranking.chosen.as_deref()),
             ("rules", Some("dev_b"))
+        );
+    }
+
+    #[test]
+    fn a_machine_without_a_needed_tool_is_picked_only_when_none_has_them_all() {
+        let bare = || Machine {
+            lacks: vec!["go".into(), "docker".into()],
+            ..machine("lab", 3)
+        };
+        let busy = Machine {
+            low_memory: true,
+            ..machine("build", 1)
+        };
+        let ranking = decide(&facts(vec![bare(), busy])).1;
+        assert_eq!(ranking.chosen.as_deref(), Some("dev_build"));
+        assert_eq!(
+            decide(&facts(vec![bare()])).1.chosen.as_deref(),
+            Some("dev_lab")
         );
     }
 

@@ -256,6 +256,59 @@ async fn facts_come_from_github_once_per_ten_minutes(app: Application) {
     assert_eq!(http.sent().len(), 8);
 }
 
+/// The repo's languages say which tools its sessions need (Rust and Swift here); the person's
+/// own list takes their place until they give it up.
+#[laravel::test]
+async fn a_project_needs_what_its_repos_say_until_the_person_says_otherwise(app: Application) {
+    let (token, device) = owner(&app).await;
+    log_in_to_github(&device).await;
+    let (id, _) = project(&app, &token).await;
+    let _http = client::fake()
+        .with(GRAPHQL, repository())
+        .with(STATS, weeks());
+    let shown = async || {
+        let project = app.get(format!("/api/projects/{id}")).token(&token).await;
+        let project = project.json();
+        (
+            project["needs"].clone(),
+            project["needs_read"].clone(),
+            project["needs_own"].clone(),
+        )
+    };
+    let edit = async |needs: serde_json::Value| {
+        app.patch(format!("/api/projects/{id}"))
+            .token(&token)
+            .json(json!({ "needs": needs }))
+            .await
+    };
+    assert_eq!(shown().await, (json!([]), json!([]), json!(false)));
+
+    // Read with the facts; the GitLab repo beside it says nothing.
+    (app.get(format!("/api/projects/{id}/facts"))
+        .token(&token)
+        .await)
+        .assert_ok();
+    let read = json!(["cargo", "swift"]);
+    assert_eq!(shown().await, (read.clone(), read.clone(), json!(false)));
+
+    edit(json!(["go", "docker"])).await.assert_ok();
+    assert_eq!(
+        shown().await,
+        (json!(["go", "docker"]), read.clone(), json!(true))
+    );
+    // Only tools machines look for.
+    edit(json!(["terraform"])).await.assert_status(422);
+    edit(json!(null)).await.assert_ok();
+    assert_eq!(shown().await, (read.clone(), read.clone(), json!(false)));
+    // The same from a client whose JSON leaves a null out.
+    edit(json!(["make"])).await.assert_ok();
+    (app.patch(format!("/api/projects/{id}")).token(&token))
+        .json(json!({ "needs_own": false }))
+        .await
+        .assert_ok();
+    assert_eq!(shown().await, (read.clone(), read, json!(false)));
+}
+
 #[laravel::test]
 async fn counts_github_is_still_computing_come_back_pending(app: Application) {
     let (token, device) = owner(&app).await;

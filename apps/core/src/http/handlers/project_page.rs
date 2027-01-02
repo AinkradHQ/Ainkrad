@@ -6,7 +6,7 @@ use laravel::prelude::*;
 
 use crate::http::handlers::projects::live;
 use crate::models::{Project, ProjectRepo};
-use crate::{project_branches, project_facts, project_timeline};
+use crate::{project_branches, project_facts, project_timeline, projects};
 
 #[laravel::query]
 pub struct Refresh {
@@ -21,7 +21,10 @@ pub async fn facts(
 ) -> laravel::Result<Json<ProjectFacts>> {
     let mut project = live(project)?;
     project.load(Project::repos_in_order()).await?;
-    Ok(Json(project_facts::facts(&project, query.refresh).await?))
+    let facts = project_facts::facts(&project, query.refresh).await?;
+    // What its repos' languages say it needs, for the machine pick.
+    projects::read_needs(&mut project, &facts).await?;
+    Ok(Json(facts))
 }
 
 #[laravel::query]

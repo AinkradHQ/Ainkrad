@@ -363,6 +363,7 @@ paths:
                   type: [array, "null"]
                   description: "The tools its AI Sessions need, of the ones machines look for (422 for another); null follows what the repos say again"
                   items: { type: string }
+                needs_own: { type: boolean, description: "false follows what the repos say again, like needs: null; for a client whose JSON leaves a null out" }
       responses:
         "200":
           description: Updated

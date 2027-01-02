@@ -21,6 +21,7 @@ mod lore;
 mod project_page;
 mod session;
 mod terminal;
+pub mod tools;
 mod updates;
 pub use backups::*;
 pub use brain::*;
@@ -242,6 +243,16 @@ pub struct Project {
     /// Its repos, in order. Empty in events stored before projects held several.
     #[serde(default)]
     pub repos: Vec<ProjectRepo>,
+    /// The tools ([`tools::TOOLS`]) its AI Sessions need: the person's own list when
+    /// `needs_own`, else what its repos say.
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// What its repos' languages say it needs, as last read from GitHub.
+    #[serde(default)]
+    pub needs_read: Vec<String>,
+    /// The person set `needs` themself, so it no longer follows the repos.
+    #[serde(default)]
+    pub needs_own: bool,
 }
 
 /// One repo of a [`Project`].

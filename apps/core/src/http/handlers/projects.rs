@@ -54,6 +54,12 @@ pub struct EditProject {
     #[fill(skip)]
     #[validate(max_length(255), not_regex(r"\A-|\s").message("A branch name can't start with - or contain spaces."))]
     pub default_branch: Sometimes<Option<String>>,
+    /// The tools its AI Sessions need; `null` follows the repos again (see `projects::edit`).
+    #[fill(skip)]
+    pub needs: Sometimes<Option<Vec<String>>>,
+    /// `false` is `needs: null`, for a client whose JSON leaves a null out.
+    #[fill(skip)]
+    pub needs_own: Sometimes<bool>,
 }
 
 /// `GET /api/projects`: oldest first.

@@ -176,6 +176,52 @@ async fn post(app: &Application, token: &str, extra: Value) -> Value {
     created.json()
 }
 
+/// The project needs Go: the machine that has it is picked over the one with more free slots,
+/// also when its own slot is taken. Without such a machine, free slots decide again.
+#[laravel::test]
+async fn a_machine_with_the_projects_tools_is_picked_first(app: Application) {
+    let (token, [bare, equipped], _links) = two_machines(&app).await;
+    db::query!("UPDATE devices SET tools = '[\"git\"]', slots = 4 WHERE id = {bare}")
+        .update()
+        .await
+        .unwrap();
+    db::query!("UPDATE devices SET tools = '[\"git\", \"go\"]' WHERE id = {equipped}")
+        .update()
+        .await
+        .unwrap();
+    let project = project(&app, &token).await;
+    (app.patch(format!("/api/projects/{project}")).token(&token))
+        .json(json!({ "needs": ["go"] }))
+        .await
+        .assert_ok();
+    let start = async || {
+        let body =
+            json!({ "project_id": project, "agent": "claude", "prompt": "Run the Go tests" });
+        let created = app.post("/api/sessions").token(&token).json(body).await;
+        created.assert_created();
+        created.json()["runner_id"].clone()
+    };
+
+    assert_eq!(start().await, json!(equipped));
+    let made = list(&app, &token, "/api/decisions?kind=session.machine").await[0].clone();
+    let scores = |id: &str| {
+        let candidates = made["candidates"].as_array().unwrap();
+        candidates.iter().find(|c| c["id"] == id).unwrap()["scores"][0].clone()
+    };
+    assert_eq!(scores(&bare), json!({ "name": "has_tools", "value": 0 }));
+    assert_eq!(
+        scores(&equipped),
+        json!({ "name": "has_tools", "value": 1 })
+    );
+    // Its only slot is held now, and it is still the only machine that can run Go.
+    assert_eq!(start().await, json!(equipped));
+    db::query!("UPDATE devices SET tools = '[\"git\"]' WHERE id = {equipped}")
+        .update()
+        .await
+        .unwrap();
+    assert_eq!(start().await, json!(bare));
+}
+
 #[laravel::test]
 async fn a_machine_asked_for_over_the_pick_counts_against_the_pick(app: Application) {
     let (token, [first, second], _links) = two_machines(&app).await;

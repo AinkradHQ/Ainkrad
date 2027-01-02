@@ -119,6 +119,7 @@ async fn a_new_session_records_its_machine_and_account_at_watch(app: Application
     assert_eq!(
         of(&runner)["scores"],
         json!([
+            { "name": "has_tools", "value": 1 },
             { "name": "has_memory", "value": 1 },
             { "name": "free_slots", "value": 1 },
             { "name": "ran_project", "value": 0 }

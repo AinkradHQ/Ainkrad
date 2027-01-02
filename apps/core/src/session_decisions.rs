@@ -146,6 +146,7 @@ pub(crate) async fn pick_runner(
 }
 
 /// The pick as it was before decisions: what the kind is compared with while it is in shadow.
+/// It is also what happens while the kind only watches, so it knows the project's tools too.
 async fn pick_runner_before(
     hub: &Hub,
     asked: Option<String>,
@@ -208,9 +209,11 @@ async fn pick_runner_before(
         i64::from(runner.slots.unwrap_or(1)) - i64::try_from(held).unwrap_or(i64::MAX)
     };
     let knows = |runner: &Device| ran.contains(&runner.id);
+    let needs = machine::needs(project).await?;
+    let equipped = |runner: &Device| machine::lacks(runner, &needs).is_empty();
     fit.sort_by(|a, b| {
-        (free(b), knows(b))
-            .cmp(&(free(a), knows(a)))
+        (equipped(b), free(b), knows(b))
+            .cmp(&(equipped(a), free(a), knows(a)))
             .then_with(|| a.name.cmp(&b.name))
     });
     Ok(fit.swap_remove(0))
