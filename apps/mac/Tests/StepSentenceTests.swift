@@ -158,6 +158,8 @@ struct StepSentenceTests {
             ).first)
         #expect(StepText.folded(rows).summary == "Ran the tests")
         #expect(StepText.folded(rows).notes == ["1 declined"])
+        // The card's line counts come from these alone.
+        #expect(StepText.ran(rows).map(\.id) == ["t1"])
     }
 
     @Test func theAgentsOwnDescriptionWinsAndTheCommandStaysAClickAway() throws {
@@ -199,6 +201,19 @@ struct StepSentenceTests {
         .steps
         #expect(StepText.summary(again) == "Changed release.sh and checked release.sh with a dry run twice")
         #expect(StepText.summary(Array(again.prefix(1))) == "Changed release.sh")
+    }
+
+    /// "Changed README.md · You declined" read as if the file had changed (2027-01-02 walk).
+    @Test func aStepThatWaitsOrWasDeclinedNeverReadsAsDone() throws {
+        let steps = try timeline([
+            call("t1", "Edit", "edit", status: "pending", path: "/work/README.md"),
+            run("t2", "rm -rf build\nls", status: "pending"),
+            call("t3", "Edit", "edit", path: "/work/README.md"),
+        ]).steps
+        #expect(StepText.row(steps[0], declined: false) == "Wants to change README.md")
+        #expect(StepText.row(steps[0], declined: true) == "Wanted to change README.md")
+        #expect(StepText.row(steps[1], declined: true) == "Wanted to run rm -rf build")
+        #expect(StepText.row(steps[2], declined: false) == "Changed README.md")
     }
 
     @Test func aRunStaysOpenUntilSomethingFollowsIt() throws {

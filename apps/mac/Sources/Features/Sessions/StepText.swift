@@ -59,6 +59,24 @@ enum StepText {
         return verb(step.kind)
     }
 
+    /// A row's sentence. A step that still waits, or that you declined, did not happen, so it never reads as done:
+    /// "Wants to change README.md", "Wanted to change README.md" (2027-01-02 walk).
+    static func row(_ step: SessionTimeline.Step, declined: Bool) -> String {
+        let done = title(step)
+        guard declined || step.status == .pending, done != "Wrote the plan" else { return done }
+        let lead = declined ? "Wanted to" : "Wants to"
+        switch step.kind {
+        case .edit: return "\(lead) change \(file(step) ?? "a file")"
+        case .delete: return "\(lead) delete \(file(step) ?? "a file")"
+        case .move: return "\(lead) move \(file(step) ?? "a file")"
+        // The agent's own words for a command stay; ours are in the past tense.
+        case .execute where purpose(step) == nil:
+            let line = step.command?.split(whereSeparator: \.isNewline).first.map(String.init)
+            return "\(lead) run \(line.map { $0.count > 60 ? $0.prefix(59) + "…" : $0 } ?? "a command")"
+        default: return done
+        }
+    }
+
     /// What a command step does, read from its words; nil for another kind, or when they don't tell.
     static func reading(_ step: SessionTimeline.Step) -> CommandReading? {
         step.kind == .execute ? CommandReading.of(step.command ?? step.title) : nil
@@ -112,14 +130,21 @@ enum StepText {
         var notes: [String] = []
         if !declined.isEmpty { notes.append("\(declined.count) declined") }
         if failed > 0 { notes.append("\(failed) failed") }
-        let steps = rows.compactMap(\.step)
-        if steps.isEmpty {
+        if rows.allSatisfy({ $0.step == nil }) {
             return (asks.count == 1 ? "You answered a request" : "You answered \(asks.count) requests", notes)
         }
-        let refused = Set(declined.compactMap(\.stepID))
-        let ran = steps.filter { $0.status != .pending && !refused.contains($0.id) }
+        let ran = ran(rows)
         if ran.isEmpty { return (notes.isEmpty ? "Nothing ran" : "", notes) }
         return (summary(ran), notes)
+    }
+
+    /// The steps that really ran: not one still waiting, nor one you declined.
+    static func ran(_ rows: [ThreadBlock.Work]) -> [SessionTimeline.Step] {
+        let refused = Set(
+            rows.compactMap { row -> String? in
+                if case .ask(let ask) = row, !ask.allowed { ask.stepID } else { nil }
+            })
+        return rows.compactMap(\.step).filter { $0.status != .pending && !refused.contains($0.id) }
     }
 
     /// A finished run in one line: "Read 3 files, searched, changed login.ts and ran the tests".

@@ -120,7 +120,8 @@ struct StepsCard: View {
     }
 
     @ViewBuilder private var edited: some View {
-        let diffs = steps.flatMap(\.diffs)
+        // An edit you declined, or one still waiting, changed no line.
+        let diffs = StepText.ran(rows).flatMap(\.diffs)
         if !diffs.isEmpty {
             let total = StepText.counts(diffs)
             // Every edit counts, so a file edited twice counts twice: more than Changes, which shows where the
@@ -179,6 +180,8 @@ private struct StepRow: View {
     let open: Bool
     let toggle: () -> Void
 
+    private var sentence: String { StepText.row(step, declined: answer?.allowed == false) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s2) {
             Button(action: toggle) {
@@ -186,7 +189,7 @@ private struct StepRow: View {
                     Image(systemName: StepText.symbol(step.kind)).coreFont(size: MacTextSize.detail)
                         .foregroundStyle(GlassInk.tertiary).frame(width: symbolColumn)
                     // Opened, the sentence reads whole (#34: nothing cut in the middle).
-                    Text(StepText.title(step)).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
+                    Text(sentence).coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.primary)
                         .lineLimit(open ? nil : 1).multilineTextAlignment(.leading)
                     Spacer(minLength: Space.s2)
                     if let detail = StepText.detail(step) {
@@ -208,7 +211,7 @@ private struct StepRow: View {
             }
             .buttonStyle(CoreQuietPressStyle())
             .disabled(!expandable)
-            .help(expandable ? (open ? "Hide the details" : "Show the details") : StepText.title(step))
+            .help(expandable ? (open ? "Hide the details" : "Show the details") : sentence)
             if open {
                 VStack(alignment: .leading, spacing: Space.s2) {
                     if let thought {
