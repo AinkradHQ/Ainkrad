@@ -292,7 +292,20 @@ private struct UsageTab: View {
                         .coreFont(size: MacTextSize.meta).foregroundStyle(GlassInk.tertiary)
                 }
             }
-            if let name = timeline?.setting("model")?.current?.name { Row(title: "Model", value: name) }
+            if let option = timeline?.setting("model"), let current = option.current {
+                Row(title: "Model", value: ModelMenu.running(MenuChoice(current)))
+                // Only a session that changed its model says what each one used: with one, the totals below say it.
+                if let used = timeline?.modelUse, used.count > 1 {
+                    ForEach(used, id: \.model) { use in
+                        let choice = option.options.first { $0.value == use.model }
+                        Row(
+                            title: choice.map { ModelMenu.running(MenuChoice($0)) } ?? use.model,
+                            value: "\(use.input.formatted()) in · \(use.output.formatted()) out"
+                        )
+                        .padding(.leading, Space.s3)
+                    }
+                }
+            }
             if let effort = timeline?.setting("thought_level")?.current?.name { Row(title: "Effort", value: effort) }
             // The agent reports its tokens when a turn ends: before that there is no count, and "0" would be a wrong one.
             if session.usage.input + session.usage.output > 0 {

@@ -11,16 +11,26 @@ extension SessionsModel {
         let sessions = query.isEmpty ? stores.sessions.records.filter { $0.archived != true } : stores.sessions.records
         return SessionList(
             sessions: sessions, projects: stores.projects.records, query: query,
-            project: projectFilter, needing: Set(sessions.filter { guardNote($0, now: now) != nil }.map(\.id)),
+            project: projectFilter,
+            // A start held for the person's decision needs them too: under "Working" it only looked slow.
+            needing: Set(sessions.filter { guardNote($0, now: now) != nil || stores.held($0.id) }.map(\.id)),
             now: now)
     }
 
     /// The messages still waiting: those the thread doesn't show yet.
     func waiting(_ id: String) -> [PendingMessage] {
-        guard let queued = pending[id], !queued.isEmpty else { return [] }
         // The whole thread: a busy turn pushes your message far back (OpenCode's reached 60 rows).
         var sent = (stores.histories[id]?.items ?? []).compactMap { item -> String? in
             if case .user(let text) = item.content { text } else { nil }
+        }
+        var queued = pending[id] ?? []
+        // Started from a project's page, another window or another device: nothing was noted here, but the session
+        // keeps its first prompt. Its thread showed only "Working…" until the agent answered (2027-01-01 walk).
+        // Only while it starts or works: one that failed before its agent read the prompt isn't waiting for it.
+        if queued.isEmpty, sent.isEmpty, stores.histories.loaded.contains(id), let session = stores.sessions[id],
+            session.state.isRunning, let prompt = session.prompt, !prompt.isEmpty
+        {
+            queued = [PendingMessage(text: prompt, sentAt: session.createdAt)]
         }
         return queued.filter { message in
             guard !message.queued, let index = sent.firstIndex(of: message.text) else { return true }
@@ -106,6 +116,11 @@ extension SessionsModel {
     /// The agent's name, as everywhere else (`CoreStores.agentName`).
     func agentName(_ session: Session) -> String { stores.agentName(session) }
 
+    /// Another session that isn't put away carries the same title.
+    func sharesTitle(_ session: Session) -> Bool {
+        stores.sessions.records.contains { $0.id != session.id && $0.title == session.title && $0.archived != true }
+    }
+
     /// The machine's name, or nil when this Mac doesn't know it.
     func machineName(_ id: String) -> String? { stores.runners[id]?.name }
 
@@ -142,6 +157,12 @@ extension SessionsModel {
         selection = id
         guard Prefs.sessionsStartInFocus.read(defaults), !narrow, !sidebarHidden else { return }
         withAnimation(Motion.out(Motion.move)) { sidebarHidden = true }
+    }
+
+    /// Shows a session with what it changed beside it: Review on a project's page.
+    func review(_ id: String) {
+        show(id)
+        panel = .changes
     }
 
     /// Shows the list, beside the conversation or, in a narrow window, over it.

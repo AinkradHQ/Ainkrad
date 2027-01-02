@@ -214,14 +214,18 @@ private struct SessionHeader: View {
         }
     }
 
-    /// "Orbit · claude · Opus 5.5 on studio-mac": what the state doesn't say.
+    /// "Orbit · claude on studio-mac · Opus 5.5": what the state doesn't say. The model comes last: a line too long
+    /// for the header loses its end, and the model menu under the thread says the model too.
     private var line: String {
         // Held for the person's answer: its machine is still only Ainkrad's pick.
         let runner = model.stores.held(session.id) ? nil : model.machineName(session.runnerId)
         let machine = runner.map { " on \($0)" } ?? ""
-        let modelName = model.stores.histories[session.id]?.setting("model")?.current?.name
-        let agent = [model.agentName(session), modelName].compactMap { $0 }.joined(separator: " · ")
-        return [model.projectName(session.projectId), "\(agent)\(machine)"].compactMap { $0 }.joined(separator: " · ")
+        let running = model.stores.histories[session.id]?.setting("model")?.current
+        let words = [
+            model.projectName(session.projectId), "\(model.agentName(session))\(machine)",
+            running.map { ModelMenu.running(MenuChoice($0)) },
+        ]
+        return words.compactMap { $0 }.joined(separator: " · ")
     }
 }
 

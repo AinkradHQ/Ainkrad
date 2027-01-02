@@ -47,4 +47,14 @@ import Testing
         #expect(other.map(\.title) == ["Big Pickle", "Crux-Alpha Free"])
         #expect(other.map(\.note) == ["opencode", "opencode"])
     }
+
+    /// The header says the model that answers, not the entry's name (2027-01-01 walk: "Default (recommended)").
+    @Test func theDefaultEntryIsCalledByTheModelItRuns() {
+        let entry = { (note: String?) in MenuChoice(id: "default", name: "Default (recommended)", note: note) }
+        #expect(ModelMenu.running(entry("Opus 5.5 · Best for everyday, complex tasks")) == "Opus 5.5")
+        #expect(ModelMenu.running(entry("Sonnet")) == "Sonnet")
+        #expect(ModelMenu.running(entry(nil)) == "Default (recommended)")
+        #expect(ModelMenu.running(entry("Use the model your account is set to")) == "Default (recommended)")
+        #expect(ModelMenu.running(MenuChoice(id: "opus", name: "Opus 5.5", note: "Opus 5.5 · Best")) == "Opus 5.5")
+    }
 }

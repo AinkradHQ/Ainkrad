@@ -1,3 +1,4 @@
+import AinkradKit
 import AinkradUI
 import Foundation
 
@@ -6,6 +7,13 @@ struct MenuChoice: Equatable {
     let id: String
     let name: String
     var note: String?
+}
+
+extension MenuChoice {
+    /// One value of a running session's setting.
+    init(_ choice: SessionTimeline.ConfigOption.Choice) {
+        self.init(id: choice.value, name: choice.name, note: choice.description)
+    }
 }
 
 /// A row of the mode menu or the model menu. `apart`: set off from the rows above it.
@@ -86,6 +94,18 @@ enum ModelMenu {
 
     /// The title a model shows under, as its row has it.
     static func title(_ name: String) -> String { Parts(name).title }
+
+    /// The model that answers under a choice. The agent's default entry is called "Default (recommended)" and names
+    /// the model in its note ("Opus 5.5 · Best for everyday tasks"): a header reading "Default" said nothing about
+    /// what ran (2027-01-01 walk).
+    static func running(_ model: MenuChoice) -> String {
+        let named = model.note?.split(separator: "·").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        // ponytail: a short first part is taken for the model's name; a sentence there keeps the entry's own title.
+        guard isDefault(model), let named, !named.isEmpty, named.split(separator: " ").count <= 3 else {
+            return title(model.name)
+        }
+        return named
+    }
 
     private static func isDefault(_ model: MenuChoice) -> Bool {
         model.id.lowercased() == "default" || model.name.lowercased().hasPrefix("default")

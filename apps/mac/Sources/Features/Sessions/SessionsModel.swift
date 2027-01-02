@@ -301,14 +301,15 @@ final class SessionsModel {
     }
 
     /// Changes one of the open session's agent settings, like its model; the agent reports the result.
-    func setConfig(_ option: String, to value: String) async {
+    func setConfig(_ option: String, to value: String, saying toast: String? = nil) async {
         guard let id = selection else { return }
-        await send { core throws(CoreError) in
+        let sent = await send { core throws(CoreError) in
             _ = try await core.call {
                 try await $0.setSessionConfig(path: .init(id: id), body: .json(.init(id: option, value: value)))
                     .accepted
             }
         }
+        if sent, let toast { showToast(ToastItem(toast)) }
     }
 
     /// Ends the open session and frees its agent; its history stays.
@@ -398,16 +399,8 @@ final class SessionsModel {
             await sendReply()
             return
         }
-        let body = Operations.CreateSession.Input.Body.JsonPayload.again(
-            session, text, defaults: defaults, in: stores)
-        await send { core throws(CoreError) in
-            let again = try await core.call { try await $0.createSession(body: .json(body)).created.body.json }
-            self.stores.sessions.upsert(again)
-            self.noteSent(text, to: again.id)
-            self.selection = again.id
-        }
         // The one it replaces is put away: it would sit in "Needs you" beside its own retry.
-        if selection != id { await edit(id, .init(archived: true)) }
+        if await startAgain(session, text) { await edit(id, .init(archived: true)) }
     }
 
     /// Answers a session's open request from outside its window (the bell): allow once, or deny once. Returns why
