@@ -272,7 +272,7 @@ struct AttachmentTests {
         // Over the wallpaper, as in the app: glass over nothing draws as a blank slab.
         let root = ZStack {
             WallpaperView(nil, theme: night ? .night : .day)
-            SessionDetail()
+            SessionDetail(window: width)
         }
         .environment(model)
         .environment(ProjectsModel(stores: CoreStores()) { nil })

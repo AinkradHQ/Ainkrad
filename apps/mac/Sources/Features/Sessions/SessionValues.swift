@@ -6,6 +6,9 @@ import Foundation
 enum SidePanel: String, CaseIterable, Sendable {
     case changes, plan, files, terminal, usage
 
+    /// The tab the side panel opens on: never the terminal, so looking starts no shell.
+    static func opening(planWaits: Bool) -> SidePanel { planWaits ? .plan : .changes }
+
     var title: String {
         switch self {
         case .changes: "Changes"

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use ainkrad_protocol::api::EndReason;
 use ainkrad_protocol::ids::ProjectId;
-use ainkrad_protocol::link::Down;
-use ainkrad_protocol::link::term::Folder;
+use ainkrad_protocol::link::term::{Folder, unix_ms};
+use ainkrad_protocol::link::{Down, Up};
 
 #[path = "support/machine.rs"]
 mod machine;
@@ -191,6 +191,38 @@ async fn a_stopped_job_pauses_the_terminal_until_fg() {
     });
     machine.until_exit(&term).await;
     assert!(all_gone(&[47141]).await);
+}
+
+#[tokio::test]
+async fn the_idle_close_keeps_a_shell_just_typed_into_and_one_asked_too_late() {
+    let mut machine = sh();
+    let term = machine.open(Folder::Home);
+    machine.type_line(&term, "echo ready-$((1+1))");
+    machine.until_output(&term, "ready-2").await;
+    let later = unix_ms() + 60_000;
+    assert!(!close_idle(&mut machine, &term, later).await, "just typed");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    assert!(!close_idle(&mut machine, &term, 0).await, "no expiry");
+    assert!(close_idle(&mut machine, &term, unix_ms() + 60_000).await);
+    assert_eq!(machine.until_exit(&term).await.reason, EndReason::Ended);
+}
+
+/// Asks the machine to end `term` if idle, and says whether it did.
+async fn close_idle(
+    machine: &mut Machine,
+    term: &ainkrad_protocol::ids::TerminalId,
+    expires_at: u64,
+) -> bool {
+    machine.terminals.handle(Down::TermCloseIdle {
+        req: 1,
+        term_id: term.clone(),
+        expires_at,
+    });
+    loop {
+        if let Up::Reply { data, .. } = machine.next().await {
+            return data.is_some_and(|data| data["ended"] == true);
+        }
+    }
 }
 
 /// GitHub is Core's: a project terminal's shell gets Core's token, kept in the terminal's own

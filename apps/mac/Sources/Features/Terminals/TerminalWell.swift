@@ -52,7 +52,13 @@ struct TerminalWell: View {
         .coreAnimation(Motion.out(Motion.ui), value: cover)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Terminal \(item.title)")
-        .task(id: item.id) { held = model.link(item.id, in: place) }
+        .task(id: item.id) {
+            held = model.link(item.id, in: place)
+            held?.wake()
+        }
+        // A side panel turned to another view lets go of the size, so Terminals takes it without "Sized by another
+        // device" (2027-01-01 walk).
+        .onDisappear { if place == .panel { held?.rest() } }
     }
 
     /// What lies over the screen, as the notices every app uses (`CoreNotice`), on glass so they read over the text:

@@ -68,6 +68,31 @@ async fn a_stopped_job_shows_as_paused_until_fg(app: Application) {
 }
 
 #[laravel::test]
+async fn ending_if_idle_keeps_a_busy_shell_and_ends_an_idle_one(app: Application) {
+    let (token, _, id, core, _terminals) = running(&app).await;
+    let mut viewer = Viewer::attach(&core, &token, &id, None).await;
+    viewer.until_seen("live").await;
+    viewer
+        .type_line("sh -c 'printf \"st%s\\n\" arted; exec sleep 47152' &")
+        .await;
+    viewer.until_output("started").await;
+    let ask = async || {
+        app.post(format!("/api/terminals/{id}/end-if-idle"))
+            .token(&token)
+            .await
+            .assert_status(200)
+            .json()["state"]
+            .clone()
+    };
+    // Past the quiet the machine wants after typing, so only the job can keep it.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    assert_eq!(ask().await, "running", "a background job keeps it");
+    viewer.type_line("kill %1; wait").await;
+    until("idle, so ended", async || ask().await == "ended").await;
+    assert_eq!(terminal(&app, &token, &id).await["reason"], "ended");
+}
+
+#[laravel::test]
 async fn removing_a_machine_ends_its_terminals(app: Application) {
     let (token, runner_id, id, _core, _terminals) = running(&app).await;
     app.delete(format!("/api/devices/{runner_id}"))

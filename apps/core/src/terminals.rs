@@ -25,7 +25,7 @@ mod cleanup;
 pub mod relay;
 mod titles;
 
-pub use cleanup::{Limits, sweep, sweep_with, touch};
+pub use cleanup::{Limits, end_if_idle, sweep, sweep_with, touch};
 
 pub use relay::Relay;
 pub(crate) use titles::follow_session;
@@ -301,7 +301,9 @@ pub async fn remove(terminal: Terminal) -> laravel::Result<()> {
     .await
 }
 
-/// Marks a terminal ended, says so (`terminal.exited`) and closes its viewers.
+/// Marks a terminal ended, says so (`terminal.exited`) and closes its viewers. One that ended
+/// meanwhile (its exit and the answer that it was idle arrive together) stays as it ended,
+/// and `terminal` becomes that row.
 async fn finish(
     terminal: &mut Terminal,
     reason: EndReason,
@@ -309,7 +311,16 @@ async fn finish(
     signal: Option<String>,
     error: Option<String>,
 ) -> laravel::Result<()> {
-    db::transaction(async |_| {
+    let ended = db::transaction(async |_| {
+        let now = Terminal::query()
+            .filter(Terminal::id.eq(&terminal.id))
+            .lock_for_update()
+            .first()
+            .await?;
+        if let Some(row) = now.filter(|row| row.state == TermState::Ended) {
+            *terminal = row;
+            return Ok(false);
+        }
         update!(terminal {
             state: TermState::Ended,
             reason: Some(reason),
@@ -322,9 +333,12 @@ async fn finish(
         .await?;
         connections::closed(terminal).await?;
         event_log::append("terminal.exited", &terminal.id, terminal.to_event()).await?;
-        Ok(())
+        Ok(true)
     })
     .await?;
+    if !ended {
+        return Ok(());
+    }
     let (_, relay) = services().await?;
     let exit = AttachEvent::Exit {
         reason: reason.into(),

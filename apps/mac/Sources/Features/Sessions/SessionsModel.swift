@@ -17,6 +17,8 @@ final class SessionsModel {
         didSet {
             if remembers { UserDefaults.standard.set(selection, forKey: Self.selectionKey) }
             listOver = false
+            // A shell starts only when Terminal is picked: another AI Session's panel doesn't open on it.
+            if oldValue != selection, panel == .terminal { panel = .changes }
             // Settings → AI Sessions → Keep a draft per session: off, what was written goes when you switch away.
             if oldValue != selection, !Prefs.keepDraft.read(defaults) {
                 if let oldValue {
@@ -41,7 +43,7 @@ final class SessionsModel {
     /// The list is hidden, so the conversation takes the whole window (⌃⌘S).
     var sidebarHidden = false
     /// Too narrow for the list beside the conversation (a tiled third): the list slides over it, only when asked.
-    var narrow = false
+    var narrow = false { didSet { if !narrow { listOver = false } } }
     var listOver = false
 
     /// The next AI Session, while it is being written on the start screen.
@@ -73,9 +75,9 @@ final class SessionsModel {
     /// The line of a session to bring into view, until its thread did.
     var landing: Landing?
     /// The side panel's open tab, or nil when it is closed.
-    var panel: SidePanel? {
-        didSet { if let panel { lastPanel = panel } }
-    }
+    var panel: SidePanel? { didSet { if (panel == nil) != (oldValue == nil) { panelToggled(panel != nil) } } }
+    /// The panel opened or closed: its shells are decided there and not by a view (`AppWindows` sets it).
+    @ObservationIgnored var panelToggled: (Bool) -> Void = { _ in }
     /// Each session's changes against its base, as the machine last reported them.
     private(set) var changes: [String: Changes] = [:]
     /// Bumped by each message you send: the thread goes to it, wherever you were reading.
@@ -329,17 +331,10 @@ final class SessionsModel {
         withAnimation(Motion.out(Motion.move)) { panel = tab }
     }
 
-    /// Shows the side panel on its last tab, or hides it (⌥⌘P). A Plan with nothing in it gives way to Changes: the
-    /// panel opened on "No plan yet" over a session with changes (2027-01-01 walk).
+    /// Shows the side panel on Changes, or on the plan that waits, or hides it (⌥⌘P).
     func togglePanel() {
-        let empty = lastPanel == .plan && SessionPlan(selected.flatMap { stores.histories[$0.id] }).isEmpty
-        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? (empty ? .changes : lastPanel) : nil }
-    }
-
-    /// The tab the panel opens on next.
-    private var lastPanel: SidePanel {
-        get { SidePanel(rawValue: UserDefaults.standard.string(forKey: "sessions.panel") ?? "") ?? .changes }
-        set { UserDefaults.standard.set(newValue.rawValue, forKey: "sessions.panel") }
+        let waits = selected.flatMap { stores.histories[$0.id]?.openAsk?.plan } != nil
+        withAnimation(Motion.out(Motion.move)) { panel = panel == nil ? SidePanel.opening(planWaits: waits) : nil }
     }
 
     /// Asks the session's machine for its changes against the base branch.

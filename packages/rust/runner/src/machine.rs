@@ -328,6 +328,7 @@ fn frame_type(frame: &Down) -> &'static str {
         Down::TermResize(_) => "term.resize",
         Down::TermSignal { .. } => "term.signal",
         Down::TermClose { .. } => "term.close",
+        Down::TermCloseIdle { .. } => "term.close_idle",
         Down::TermAttach(_) => "term.attach",
         Down::Ping => "ping",
         Down::Unknown => "unknown",

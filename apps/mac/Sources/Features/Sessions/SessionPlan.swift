@@ -93,6 +93,21 @@ struct PlanTab: View {
     }
 }
 
+/// Closes the side panel where it, or the plan, stands in the conversation's place.
+struct BackToConversation: View {
+    @Environment(SessionsModel.self) private var model
+
+    var body: some View {
+        Button {
+            model.togglePanel()
+        } label: {
+            Label("Conversation", systemImage: "chevron.left")
+        }
+        .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+        .help("Back to the conversation")
+    }
+}
+
 /// The waiting plan in place of the conversation, where the window has no room for the side panel: whole, in one
 /// scroll, with the answers still under it on the message box.
 struct PlanReader: View {
@@ -102,13 +117,7 @@ struct PlanReader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack(spacing: Space.s2) {
-                Button {
-                    model.togglePanel()
-                } label: {
-                    Label("Conversation", systemImage: "chevron.left")
-                }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
-                .help("Back to the conversation")
+                BackToConversation()
                 Text("The plan").coreFont(size: MacTextSize.body, weight: .semibold).foregroundStyle(GlassInk.primary)
                 Spacer(minLength: Space.s2)
                 Text("Waits for your approval").coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)

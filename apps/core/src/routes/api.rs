@@ -156,6 +156,7 @@ pub fn routes(route: &mut Router) {
             route.get("/terminals/{terminal}", terminals::show);
             route.patch("/terminals/{terminal}", terminals::update);
             route.delete("/terminals/{terminal}", terminals::destroy);
+            route.post("/terminals/{terminal}/end-if-idle", terminals::end_if_idle);
             route.post("/terminals/{terminal}/signal", terminals::signal);
             route
                 .get("/terminals/{terminal}/attach", terminals::attach)

@@ -11,7 +11,6 @@
 //! - binary, app → machine: typed bytes, at most [`MAX_INPUT_FRAME`] a frame.
 
 use std::sync::Arc;
-use std::sync::mpsc as sync_mpsc;
 
 use ainkrad_protocol::api::{MAX_INPUT_FRAME, output_frame};
 use futures_util::{SinkExt, StreamExt};
@@ -21,8 +20,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
-use super::Terminals;
 use super::pump::Shared;
+use super::{Input, Terminals};
 use crate::state::State;
 
 /// Where the app finds the port and token, in the state folder.
@@ -88,7 +87,7 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
             },
             message = socket.next() => match message {
                 Some(Ok(Message::Binary(data))) if data.len() <= MAX_INPUT_FRAME => {
-                    if input.send(data.to_vec()).is_err() {
+                    if !input.send(data.to_vec()) {
                         break;
                     }
                 }
@@ -100,7 +99,7 @@ async fn view(stream: TcpStream, terminals: Terminals, bearer: Arc<str>) {
     let _ = socket.close(None).await;
 }
 
-type Attached = (Arc<Shared>, sync_mpsc::Sender<Vec<u8>>, u64);
+type Attached = (Arc<Shared>, Input, u64);
 
 /// The terminal a request names, if it carries the token and that terminal is open here.
 #[allow(clippy::result_large_err, reason = "tungstenite's own error response")]

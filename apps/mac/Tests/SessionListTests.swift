@@ -459,21 +459,6 @@ private func project(_ id: String, _ name: String) -> Project {
     return Project(id: id, name: name, repoUrl: nil, defaultBranch: nil, createdAt: at, updatedAt: at)
 }
 
-struct SessionLayoutTests {
-    @MainActor @Test func theSidePanelNeverMakesTheWindowWiderThanItIs() {
-        // Wide: the panel as wanted, beside the conversation.
-        #expect(SessionDetail.panelFit(available: 1400, wanted: 360) == (360, false))
-        // Tighter: narrower, still beside it.
-        let tight = SessionDetail.panelFit(available: 860, wanted: 360)
-        #expect(!tight.over && tight.width >= SessionDetail.panelMinimum && tight.width < 360)
-        // A half-screen window: over the conversation, inside the window.
-        let narrow = SessionDetail.panelFit(available: 560, wanted: 600)
-        #expect(narrow.over && narrow.width <= 560)
-        // Beside it, the conversation keeps the room its ask buttons and box menus need.
-        #expect(SessionDetail.panelFit(available: 760, wanted: 360).over)
-    }
-}
-
 /// A Core that holds each request until the test lets it through, then accepts it (202).
 actor GatedCore: ClientTransport {
     private var held: [String: CheckedContinuation<Void, Never>] = [:]

@@ -13,6 +13,10 @@ private let symbolColumn: CGFloat = 16
 struct SessionPanel: View {
     let session: Session
     let tab: SidePanel
+    /// It stands in the conversation's place: the way back leads, and there is no separate close.
+    var full = false
+    /// The "it asks" notice above has the way back already.
+    var noticeAbove = false
     @Environment(SessionsModel.self) private var model
     /// Settings → AI Sessions → Show tokens and cost: off, the Usage tab is left out.
     @AppStorage(Prefs.showUsage) private var showUsage: Bool
@@ -22,6 +26,10 @@ struct SessionPanel: View {
         let tab = !showUsage && self.tab == .usage ? .changes : self.tab
         VStack(alignment: .leading, spacing: Space.s3) {
             HStack {
+                if full, !noticeAbove {
+                    BackToConversation()
+                    Spacer(minLength: 0)
+                }
                 let tabs = SidePanel.allCases.filter { showUsage || $0 != .usage }
                 // A narrow panel cut every tab to "Chan…": then one picker names the tab shown.
                 ViewThatFits(in: .horizontal) {
@@ -38,8 +46,10 @@ struct SessionPanel: View {
                         }
                     }
                 }
-                Spacer(minLength: 0)
-                CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
+                if !full {
+                    Spacer(minLength: 0)
+                    CoreIconButton(symbol: "xmark", label: "Close the side panel (⌥⌘P)") { model.togglePanel() }
+                }
             }
             // No crossfade between tabs: the old one's text showed through the new one (2027-01-01 walk).
             Group {

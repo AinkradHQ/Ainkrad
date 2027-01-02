@@ -1621,6 +1621,25 @@ paths:
         "204": { description: Removed }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /terminals/{id}/end-if-idle:
+    parameters: [{ $ref: "#/components/parameters/Id" }]
+    post:
+      operationId: endIdleTerminal
+      tags: [Terminals]
+      summary: End a terminal only if its shell is idle right now
+      description: |
+        Core asks the machine, which ends the session only when nothing but the idle shell is in it (no
+        command, background or paused job, and nothing it couldn't read). `state: ended` in the answer
+        says it ended; any other state says it was kept: it is busy, the machine is offline, didn't
+        answer in a few seconds or is too old to be asked. An ended terminal is answered as it is.
+      responses:
+        "200":
+          description: The terminal, ended or kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Terminal" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /terminals/{id}/signal:
     parameters: [{ $ref: "#/components/parameters/Id" }]
     post:

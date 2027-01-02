@@ -15,6 +15,7 @@ final class AppWindows {
     @ObservationIgnored private let makeSessions: (AppWindow) -> SessionsModel
     @ObservationIgnored private var terminalCopies: [AppWindow: TerminalsModel] = [:]
     @ObservationIgnored private var sessionCopies: [AppWindow: (sessions: SessionsModel, panel: TerminalsModel)] = [:]
+    @ObservationIgnored private var firstSessionsOpen = false
 
     init(
         shell: ShellModel, terminals: TerminalsModel, sessions: SessionsModel,
@@ -25,6 +26,7 @@ final class AppWindows {
         self.sessions = sessions
         self.makeTerminals = makeTerminals
         self.makeSessions = makeSessions
+        tie(sessions, to: terminals)
         follow()
     }
 
@@ -32,6 +34,7 @@ final class AppWindows {
         guard window.copy > 1 else { return terminals }
         if let model = terminalCopies[window] { return model }
         let model = quietWhenSeen(makeTerminals(window))
+        model.shells = terminals.shells
         terminalCopies[window] = model
         return model
     }
@@ -46,6 +49,8 @@ final class AppWindows {
         if let copy = sessionCopies[window] { return copy }
         let model = makeSessions(window)
         let panel = quietWhenSeen(makeTerminals(window))
+        panel.shells = terminals.shells
+        tie(model, to: panel)
         panel.panelInFront = { [shell, weak model, weak panel] id in
             guard let model, let panel, NSApp.isActive, shell.takesKeys(window) else { return false }
             return model.panel == .terminal && panel.item(id)?.folder.sessionID == model.selection
@@ -59,6 +64,13 @@ final class AppWindows {
         }
         sessionCopies[window] = (model, panel)
         return (model, panel)
+    }
+
+    /// Closing a side panel ends its shells from here, whether or not anything of it is still on screen.
+    private func tie(_ sessions: SessionsModel, to terminals: TerminalsModel) {
+        sessions.panelToggled = { [weak terminals] open in
+            if open { terminals?.panelClosed = false } else { terminals?.closePanel() }
+        }
     }
 
     /// The model of the Terminals window `go` shows: the focused one, else the first open.
@@ -95,7 +107,12 @@ final class AppWindows {
             Task { @MainActor in self?.follow() }
         }
         for (window, model) in terminalCopies where !open.contains(window) { model.dropScreens() }
+        // The first AI Sessions window closed: its side panel closes with it, as the others' do.
+        let first = open.contains { $0.app == .sessions && $0.copy == 1 }
+        if firstSessionsOpen, !first { sessions.panel = nil }
+        firstSessionsOpen = first
         for (window, copy) in sessionCopies where !open.contains(window) {
+            copy.panel.closePanel()
             copy.panel.dropScreens()
             sessions.takeQueue(from: copy.sessions)
         }

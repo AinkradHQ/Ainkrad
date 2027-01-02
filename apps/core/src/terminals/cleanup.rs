@@ -1,10 +1,15 @@
 //! Cleanup: ended terminals go an hour after they ended; a terminal unwatched and idle for a
 //! day is warned (`closes_at`), then closed an hour later. Any use clears a warning.
 
+use std::time::Duration;
+
+use ainkrad_protocol::ids::TerminalId;
+use ainkrad_protocol::link::Down;
+use ainkrad_protocol::link::term::unix_ms;
 use laravel::model::update;
 use laravel::prelude::*;
 
-use super::{end, remove, save_and_announce, services};
+use super::{end, finish, remove, save_and_announce, services};
 use crate::models::{EndReason, TermState, Terminal};
 
 /// How long things wait, in seconds; the sweep's tests shorten them.
@@ -87,6 +92,35 @@ pub async fn sweep_with(limits: Limits) -> laravel::Result<()> {
         if !relay.watched(&terminal.id) && hub.online(&terminal.runner_id) {
             end(&mut terminal, EndReason::Idle).await?;
         }
+    }
+    Ok(())
+}
+
+/// How long the machine has to say whether the shell was idle; past it the terminal is kept.
+const IDLE_WITHIN: Duration = Duration::from_secs(3);
+
+/// Ends a terminal only if its machine, asked now, finds its shell idle and ends it. Offline,
+/// silent, too old to know the frame or busy: it is left as it is.
+pub async fn end_if_idle(terminal: &mut Terminal) -> laravel::Result<()> {
+    if terminal.state != TermState::Running {
+        return Ok(());
+    }
+    let (hub, _) = services().await?;
+    let term_id: TerminalId = terminal.id.clone().into();
+    let reply = hub
+        .request_within(&terminal.runner_id, IDLE_WITHIN, |req| {
+            // A second early: the machine still has to end the shell and answer in time.
+            let wait =
+                u64::try_from((IDLE_WITHIN - Duration::from_secs(1)).as_millis()).unwrap_or(0);
+            Down::TermCloseIdle {
+                req,
+                term_id,
+                expires_at: unix_ms().saturating_add(wait),
+            }
+        })
+        .await;
+    if reply.is_ok_and(|reply| reply.data.is_some_and(|data| data["ended"] == true)) {
+        finish(terminal, EndReason::Ended, None, None, None).await?;
     }
     Ok(())
 }
