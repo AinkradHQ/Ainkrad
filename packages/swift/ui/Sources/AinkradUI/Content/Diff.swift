@@ -126,8 +126,9 @@ public struct CoreDiffView: View {
             .coreFont(size: MacTextSize.meta, design: .monospaced)
             .textSelection(.enabled)
             .padding(.vertical, Space.s1)
-            // At least as wide as the well, so the line fills span it; longer lines scroll sideways.
-            .frame(minWidth: width, alignment: .leading)
+            // At least as wide as the well, so the line fills span it; longer lines scroll sideways. A wrapping view
+            // takes the width it is given: a floor read from itself would never let it get narrower again.
+            .frame(minWidth: wraps ? nil : width, alignment: .leading)
         }
         .onGeometryChange(for: CGFloat.self) {
             $0.size.width
