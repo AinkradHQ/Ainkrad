@@ -51,7 +51,8 @@ extension MenuMirror {
                 locked: shell.locked,
                 terminal: TerminalMenuState(terminals, open: shell.takesKeys(.terminals) && terminals.openID != nil),
                 host: HostMenuState(hosts, inFront: shell.takesKeys(.hosts)),
-                lore: LoreMenuState(lore, inFront: shell.takesKeys(.lore)),
+                lore: LoreMenuState(
+                    lore, inFront: shell.takesKeys(.lore), canOpen: !shell.locked && !shell.modalOpen),
                 addsModel: shell.takesKeys(.decisions) && decisions.side == .models,
                 away: decisions.autonomy?.away == true)
         }

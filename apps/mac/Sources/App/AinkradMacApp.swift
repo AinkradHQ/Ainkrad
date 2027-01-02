@@ -415,7 +415,7 @@ struct ShellCommands: Commands {
                 .disabled(!terminalMenu.open)
         }
         HostCommands(hosts: hosts, state: hostMenu)
-        LoreCommands(lore: lore, state: loreMenu)
+        LoreCommands(lore: lore, state: loreMenu) { [shell] in shell.go(.lore) }
         // ⌥⌘H is Lore's History while Lore is in front (macOS's Hide Others otherwise).
         CommandGroup(replacing: .appVisibility) {
             Button("Hide Ainkrad") { NSApp.hide(nil) }.keyboardShortcut("h")

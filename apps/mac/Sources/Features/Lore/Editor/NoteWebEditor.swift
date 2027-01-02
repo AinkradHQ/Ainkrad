@@ -292,13 +292,15 @@ struct NoteWebEditor: NSViewRepresentable {
             commands.append(.setNotes(notes))
         }
         let newDocument = c.document?.id != noteID || c.document?.markdown != markdown
-        if newDocument || c.document?.version != version {
+        // A save that lands sends the document again (its version moved), and the page drops the diff for it.
+        let sent = newDocument || c.document?.version != version
+        if sent {
             c.document = (noteID, markdown, version)
             commands.append(.setDocument(noteID: noteID, markdown: markdown, version: version))
             commands += afterDocument(noteID)
         }
-        // A new document puts the note back on the page: a version being looked at goes on top again.
-        if c.diff != diff || (newDocument && diff != nil) {
+        // A document puts the note back on the page: a version being looked at goes on top again.
+        if c.diff != diff || (sent && diff != nil) {
             c.diff = diff
             commands.append(
                 diff.map { .showDiff(markdown: $0.markdown, added: $0.added, removed: $0.removed) } ?? .clearDiff)

@@ -271,7 +271,7 @@ struct LoreModelTests {
     @Test func aTemplateNoteIsNamedForTheDayAndTheTemplate() async {
         let source = FakeLoreSource()
         let model = await opened(source)
-        let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        let day = LoreWords.todayTitle()
         #expect(model.templateTitle("tmeet") == "\(day) Meeting")
         model.newNote(template: "tmeet")
         await until { model.text.hasPrefix("# \(day) Meeting") }

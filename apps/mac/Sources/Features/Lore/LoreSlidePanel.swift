@@ -15,7 +15,8 @@ struct LoreSlidePanel: View {
                     tabs: LoreModel.Slide.allCases.map { tab in
                         CoreTab(
                             tab, tab.title,
-                            count: tab == .linked ? "\(model.note(model.currentID)?.linkedCount ?? 0)" : nil)
+                            count: tab == .linked
+                                ? "\(model.linksTo.count + (model.note(model.currentID)?.linkedCount ?? 0))" : nil)
                     },
                     selection: Binding(get: { slide }, set: { model.toggle($0) }))
                 Spacer(minLength: 0)
@@ -67,7 +68,8 @@ struct LoreSlidePanel: View {
     // MARK: Linked
 
     @ViewBuilder private var linked: some View {
-        if model.linked.isEmpty && model.mentions.isEmpty {
+        let out = model.linksTo
+        if out.isEmpty && model.linked.isEmpty && model.mentions.isEmpty {
             HStack(spacing: Space.s1) {
                 Text("No notes link here yet. Type")
                 CoreKeycap("[[")
@@ -76,8 +78,17 @@ struct LoreSlidePanel: View {
             .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.tertiary)
             .padding(Space.s2)
         } else {
+            label("Links to \(LoreWords.notes(out.count))")
+            ForEach(out) { note in
+                Button {
+                    model.open(note.id)
+                } label: {
+                    LoreRowLabel(symbol: LoreSymbol.note, title: note.title)
+                }
+                .buttonStyle(.plain)
+            }
+            label("Linked from \(LoreWords.notes(model.linked.count))")
             if !model.linked.isEmpty {
-                label("Linked from \(LoreWords.notes(model.linked.count))")
                 ForEach(model.linked) { link in
                     Button {
                         model.open(link.note.id)
@@ -142,9 +153,12 @@ struct LoreSlidePanel: View {
                 .contentShape(coreShape(Radius.control))
             }
             .buttonStyle(CoreQuietPressStyle(hoverFill: model.historyPick != version.n))
-            .disabled(i == 0)
+            if let session = version.sessionID {
+                Button("Open AI Session") { model.openSession(session) }
+                    .buttonStyle(CoreButtonStyle(.plain, size: .small))
+            }
         }
-        note("Every save from every device is kept. Pick one to see what it changed.")
+        note("Saves made close together show as one version. Pick one to see what it changed.")
     }
 
     private func note(_ text: String) -> some View {

@@ -37,8 +37,8 @@ struct LorePage: View {
                     if model.firstRun { hint }
                 }
             } panel: { slide in
-                // At 640 a sheet over the page's bottom, not the whole page.
-                LoreSlidePanel(slide: slide).frame(height: width == .narrow ? LoreLayout.sheet : nil)
+                // At 640 a sheet under the page, which keeps the room above it.
+                LoreSlidePanel(slide: slide).frame(maxHeight: width == .narrow ? LoreLayout.sheet : nil)
             }
         }
         .coreIsland()
@@ -151,6 +151,11 @@ struct LorePage: View {
         .padding(.top, Space.s3)
     }
 
+    /// The picked version is loaded and nothing in it would be marked.
+    private var unmarked: Bool {
+        model.historyBody != nil && !model.historyLines.contains { $0.kind != .kept }
+    }
+
     /// The bar over a version's changes: which version, Restore…, Done.
     private func versionBar(_ v: NoteVersion) -> some View {
         HStack(spacing: Space.s3) {
@@ -158,13 +163,20 @@ struct LorePage: View {
             VStack(alignment: .leading, spacing: Space.half) {
                 Text(LoreWords.versionTime(v.at)).fontWeight(.semibold)
                     + Text(" · \(v.device) · \(LoreWords.changed(v, first: false))")
-                Text("Green is what this version added, red what it removed.").coreFont(size: MacTextSize.detail)
-                    .foregroundStyle(GlassInk.secondary)
+                Text(
+                    unmarked
+                        ? "No line of text changed in this version."
+                        : "Green is what this version added, red what it removed."
+                )
+                .coreFont(size: MacTextSize.detail).foregroundStyle(GlassInk.secondary)
             }
             .coreFont(size: MacTextSize.body)
             Spacer(minLength: Space.s2)
-            Button("Restore…") { model.sheet = .restoreVersion(v.n) }
-                .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            // Now is what the note holds: nothing to restore.
+            if v.n != model.versions.first?.n {
+                Button("Restore…") { model.sheet = .restoreVersion(v.n) }
+                    .buttonStyle(CoreButtonStyle(.secondary, size: .small))
+            }
             Button("Done") { model.pickVersion(nil) }.buttonStyle(CoreButtonStyle(.plain, size: .small))
         }
         .padding(Space.s3)

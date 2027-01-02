@@ -19,6 +19,15 @@ enum MarkdownInline {
         try! NSRegularExpression(pattern: pattern)  // swiftlint:disable:this force_try
     }
 
+    /// The titles `[[linked]]` in `range` of `text`, code aside.
+    static func linkTargets(in text: NSString, range: NSRange) -> [String] {
+        let string = text as String
+        let coded = code.matches(in: string, range: range).map(\.range)
+        return link.matches(in: string, range: range)
+            .filter { m in !coded.contains { NSIntersectionRange($0, m.range).length > 0 } }
+            .map { text.substring(with: $0.range(at: 1)).trimmingCharacters(in: .whitespaces) }
+    }
+
     /// The spans in `range` of `text`. Inline code wins: nothing inside it is Markdown.
     static func spans(in text: NSString, range: NSRange) -> [InlineSpan] {
         let string = text as String

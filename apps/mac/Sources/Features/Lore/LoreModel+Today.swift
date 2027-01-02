@@ -5,16 +5,17 @@ import Foundation
 /// Opening today's note, and getting back to it: the first show, a Core without Lore, a Core that can't be reached.
 extension LoreModel {
     /// The first show: today's note, or the last one open when Settings says so. A Core found without Lore is asked
-    /// again (the card says "Update Core, then reopen Lore").
+    /// again (the card says "Update Core, then reopen Lore"). Asked for All Notes or Trash first (the Note menu), the
+    /// note loads behind it.
     func start() {
         if coreLacksLore { return retryLore(quiet: true) }
         guard currentID == nil else { return }
         scopePending()
         let last = Prefs.loreLastNote.read(defaults)
         if !Prefs.loreOpenOnToday.read(defaults), !last.isEmpty {
-            open(last, remember: false)
+            open(last, remember: false, stays: place != .page)
         } else {
-            openToday()
+            openToday(stays: place != .page)
         }
     }
 
@@ -27,7 +28,7 @@ extension LoreModel {
         }
     }
 
-    func openToday() {
+    func openToday(stays: Bool = false) {
         if coreLacksLore { return retryLore() }
         scopePending()
         let template = todayTemplate?.id
@@ -37,7 +38,7 @@ extension LoreModel {
                 let fresh = todayID == nil && today.version == 1 && !Prefs.loreHintShown.read(defaults)
                 todayID = today.id
                 todayFailure = nil
-                show(today, remember: currentID != nil)
+                show(today, remember: currentID != nil, stays: stays)
                 // Core has Lore: what a crash or a quit left unsaved goes to it now.
                 saver.flushAll()
                 firstRun = fresh

@@ -29,15 +29,18 @@ struct LoreShelf: View {
         .background { keys }
     }
 
+    private var daily: String { model.dailyFolder?.name ?? LoreWords.daily }
+
     private var columns: Int { coreTileColumns(fitting: room, minimum: LoreLayout.card) }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: Space.s2) {
+        // Narrow, the header takes two rows: the button stays on the first, clear of the floating drawer.
+        HStack(alignment: width == .narrow ? .top : .center, spacing: Space.s2) {
             if !model.drawerPinned || width == .narrow { LoreDrawerButton() }
             CoreGalleryHeader(
                 "All Notes",
                 subtitle:
-                    "\(LoreWords.notes(model.writing.count)) · \(model.folders.filter { $0.kind == nil }.count) folders"
+                    "\(LoreWords.notes(model.writing.count)) · \(LoreWords.folders(model.folders.count))"
             ) {
                 CoreSearchField(
                     "Search notes", text: Binding(get: { model.shelfQuery }, set: { model.searchShelf($0) }),
@@ -51,9 +54,9 @@ struct LoreShelf: View {
     private var filters: some View {
         ScrollView(.horizontal) {
             HStack(spacing: Space.half) {
-                // All counts every note once: Today (the Daily folder), Notes (no folder) and each folder add up to it.
+                // All counts every note once: Daily, Notes (no folder) and each folder add up to it.
                 tile("All", count: model.writing.count, .all)
-                tile("Today", count: model.notes(in: model.dailyFolder?.id ?? "").count, .today)
+                tile(daily, count: model.notes(in: model.dailyFolder?.id ?? "").count, .today)
                 tile("Pinned", count: model.pinned.count, .pinned)
                 if !model.unfiled.isEmpty { tile("Notes", count: model.unfiled.count, .unfiled) }
                 ForEach(model.folders.filter { !$0.isDaily }) { folder in
@@ -99,15 +102,15 @@ struct LoreShelf: View {
                 }
             case .today:
                 let days = model.notes(in: model.dailyFolder?.id ?? "")
-                shelf("Today", sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
+                shelf(daily, sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
             case .pinned:
                 filtered("Pinned", model.pinned, folder: nil)
             case .unfiled:
                 filtered("Notes", model.unfiled, folder: LoreModel.topLevel)
             case .folder(let id) where model.folder(id)?.isDaily == true:
-                // Daily is Today's tile; it makes day notes only, so it offers no +.
+                // Daily has its own tile; it makes day notes only, so it offers no +.
                 let days = model.notes(in: id)
-                shelf("Today", sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
+                shelf(daily, sub: LoreWords.notes(days.count), cards: days.map { ($0, $0.isToday) }, add: nil)
             case .folder(let id):
                 filtered(model.folder(id)?.name ?? "Folder", model.notes(in: id), folder: id)
             }
@@ -132,7 +135,10 @@ struct LoreShelf: View {
     }
 
     @ViewBuilder private var searchResults: some View {
-        if model.shelfHits.isEmpty {
+        if model.shelfHits.isEmpty, model.shelfSearching {
+            Text("Searching…").coreFont(size: MacTextSize.body).foregroundStyle(GlassInk.secondary)
+                .padding(Space.s2)
+        } else if model.shelfHits.isEmpty {
             CoreStateCard(
                 symbol: "magnifyingglass", title: "No notes match “\(model.shelfQuery)”",
                 line: "Lore searched every title and every line of text.",

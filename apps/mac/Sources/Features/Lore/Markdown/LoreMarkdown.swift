@@ -37,6 +37,15 @@ enum LoreMarkdown {
         }
     }
 
+    /// The titles the note links to with `[[…]]`, in order, outside code.
+    static func linkTitles(_ text: String) -> [String] {
+        let ns = text as NSString
+        return MarkdownLines.parse(text).flatMap { line -> [String] in
+            if case .code = line.kind { return [] }
+            return MarkdownInline.linkTargets(in: ns, range: line.range)
+        }
+    }
+
     /// A line's text after its marker (`## `, `- [ ] `, `> `).
     static func body(of line: MarkdownLine) -> NSRange {
         NSRange(location: line.range.location + line.markerLength, length: line.range.length - line.markerLength)

@@ -338,7 +338,7 @@ struct LoreFolderField: View {
 }
 
 extension LoreModel {
-    /// All Notes is showing this folder's notes: its drawer row is lit. Daily is Today's tile too.
+    /// All Notes is showing this folder's notes: its drawer row is lit. Daily is `.today`'s tile too.
     func shelfShows(_ folder: NoteFolder) -> Bool {
         place == .all && (shelfFilter == .folder(folder.id) || (folder.isDaily && shelfFilter == .today))
     }

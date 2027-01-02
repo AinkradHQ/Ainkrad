@@ -15,6 +15,8 @@ final class LoreModel {
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Tells the page's editor (the web view, once the page shows): focus, Rename, the Outline's jump.
     @ObservationIgnored var toEditor: (NoteEditorCommand) -> Void = { _ in }
+    /// Opens an AI Session from its row in History.
+    @ObservationIgnored var openSession: (String) -> Void = { _ in }
     /// Where unsaved text is kept for the Core paired now (nil: keep the store as it is). Asked before Lore opens
     /// today's note and sends what was left unsaved, so text typed for one Core never goes to another.
     @ObservationIgnored var currentPending: () -> PendingStore? = { nil }
@@ -82,6 +84,10 @@ final class LoreModel {
 
     var drawerShown = false
     var drawerPinned: Bool { didSet { defaults.set(drawerPinned, forKey: Prefs.loreDrawerPinned.key) } }
+    /// The window is narrow (the screen says): there the drawer only ever lies over the page.
+    var narrow = false { didSet { if drawerDocked { drawerShown = false } } }
+    /// The drawer is beside the page: pinned, with room for it.
+    var drawerDocked: Bool { drawerPinned && !narrow }
     /// Folders open in the drawer; they start closed, and the open note's folder opens.
     var openFolders: Set<String> = []
     /// The folder being renamed in the drawer, or `newFolderID` for a new one.
@@ -103,10 +109,13 @@ final class LoreModel {
     var paletteQuery: String?
     var paletteHits: [NoteHit] = []
     var paletteSearchedTrash = false
+    /// Core hasn't answered the words typed yet: nothing may say "no match" (2027-01-01 walk).
+    var paletteSearching = false
 
     var shelfFilter = ShelfFilter.all
     var shelfQuery = ""
     var shelfHits: [NoteHit] = []
+    var shelfSearching = false
     var trashSelection: String?
     var sheet: Sheet?
     /// Notes and folders gone from the live lists at once, while Core is told (and until its lists catch up).
@@ -236,8 +245,8 @@ final class LoreModel {
 
     // MARK: Opening
 
-    /// Opens a note on the page; `remember` puts the one before it on Back.
-    func open(_ id: String, remember: Bool = true) {
+    /// Opens a note on the page; `remember` puts the one before it on Back. `stays`: All Notes or Trash stays up.
+    func open(_ id: String, remember: Bool = true, stays: Bool = false) {
         if id == currentID {
             place = .page
             closeDrawerUnlessPinned()
@@ -247,7 +256,7 @@ final class LoreModel {
         if let listed = notes.first(where: { $0.id == id }), let body = bodies[id] {
             var note = listed
             note.body = body
-            show(note, remember: remember)
+            show(note, remember: remember, stays: stays)
         }
         Task {
             do throws(CoreError) {
@@ -259,7 +268,7 @@ final class LoreModel {
                     coreBody = note.body ?? ""
                     return
                 }
-                show(note, remember: remember && currentID != id)
+                show(note, remember: remember && currentID != id, stays: stays)
             } catch {
                 showToast(ToastItem("Unable to open the note. \(error.line)", kind: .error))
             }
@@ -267,7 +276,7 @@ final class LoreModel {
     }
 
     /// Puts a note (with its body) on the page.
-    func show(_ note: NoteItem, remember: Bool) {
+    func show(_ note: NoteItem, remember: Bool, stays: Bool = false) {
         requested = note.id
         if note.id != currentID {
             if let currentID { saver.flushWaiting(currentID) }
@@ -291,7 +300,7 @@ final class LoreModel {
         // Text this Mac hasn't got into Core yet wins over Core's.
         setText(saver.pending[note.id]?.body ?? coreBody)
         if saver.conflicts[note.id] != nil { sheet = .conflict }
-        place = .page
+        if !stays { place = .page }
         defaults.set(note.id, forKey: Prefs.loreLastNote.key)
         if let folder = note.folderID { openFolders.insert(folder) }
         closeDrawerUnlessPinned()
@@ -386,7 +395,7 @@ final class LoreModel {
     // MARK: Drawer and slide-overs
 
     func toggleDrawer() {
-        if drawerPinned { return }
+        if drawerDocked { return }
         drawerShown.toggle()
     }
 
@@ -395,7 +404,7 @@ final class LoreModel {
         drawerShown = false
     }
 
-    func closeDrawerUnlessPinned() { if !drawerPinned { drawerShown = false } }
+    func closeDrawerUnlessPinned() { if !drawerDocked { drawerShown = false } }
 
     func toggleFolder(_ id: String) {
         if openFolders.contains(id) { openFolders.remove(id) } else { openFolders.insert(id) }
@@ -425,7 +434,7 @@ final class LoreModel {
                     mentions = links.mentions
                 }
             case .history:
-                if let list = try? await source.versions(of: id), currentID == id { versions = list }
+                if let list = try? await source.versions(of: id), currentID == id { showVersions(list) }
             }
         }
     }

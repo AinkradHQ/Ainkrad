@@ -7,11 +7,14 @@ struct LoreMenuState: Equatable {
     /// A note is on the page.
     let note: Bool
     let drawerPinned: Bool
+    /// Lore can be brought to the front: not locked, and no modal holds the window.
+    let canOpen: Bool
 
-    @MainActor init(_ model: LoreModel, inFront: Bool) {
+    @MainActor init(_ model: LoreModel, inFront: Bool, canOpen: Bool = true) {
         self.inFront = inFront
+        self.canOpen = canOpen
         note = inFront && model.place == .page && model.currentID != nil
-        drawerPinned = model.drawerPinned
+        drawerPinned = model.drawerDocked
     }
 }
 
@@ -20,18 +23,27 @@ struct LoreMenuState: Equatable {
 struct LoreCommands: Commands {
     let lore: LoreModel
     let state: LoreMenuState
+    /// Brings Lore to the front.
+    let show: @MainActor () -> Void
+
+    /// An item that goes to Lore works from any screen, as the Go menu's does.
+    private func jump(_ title: String, _ action: @escaping @MainActor () -> Void) -> some View {
+        Button(title) {
+            show()
+            action()
+        }
+        .disabled(!state.canOpen)
+    }
 
     /// Lore's keys exist only while Lore is in front (⌥⌘T is New Terminal… and ⌥⌘H Hide Others elsewhere).
     private func key(_ key: LoreKey) -> KeyboardShortcut? { state.inFront ? key.shortcut : nil }
 
     var body: some Commands {
         CommandMenu("Note") {
-            Button("Today’s Note") { lore.openToday() }.keyboardShortcut(key(.today))
-                .disabled(!state.inFront)
-            Button("Go to a Note or Search…") { lore.openPalette() }.disabled(!state.inFront)
-            Button("All Notes") { lore.showAll(.all) }.disabled(!state.inFront)
-            Button("Search All Notes") { lore.showAll() }.keyboardShortcut(key(.findAll))
-                .disabled(!state.inFront)
+            jump("Today’s Note") { lore.openToday() }.keyboardShortcut(key(.today))
+            jump("Go to a Note or Search…") { lore.openPalette() }
+            jump("All Notes") { lore.showAll(.all) }
+            jump("Search All Notes") { lore.showAll() }.keyboardShortcut(key(.findAll))
             Divider()
             Button(state.drawerPinned ? "Unpin the Drawer" : "Show or Hide the Drawer") {
                 state.drawerPinned ? lore.togglePin() : lore.toggleDrawer()
@@ -49,7 +61,7 @@ struct LoreCommands: Commands {
                 .disabled(!state.note)
             Divider()
             Button("Move to Trash") { lore.trashNote() }.disabled(!state.note)
-            Button("Edit Templates…") { lore.editTemplates() }.disabled(!state.inFront)
+            jump("Edit Templates…") { lore.editTemplates() }
         }
     }
 }

@@ -81,7 +81,8 @@ private struct LorePalettePanel: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     if !query.isEmpty, model.paletteHits.isEmpty {
-                        Text("No notes match “\(query)”, in titles or text.").coreFont(size: MacTextSize.body)
+                        Text(model.paletteSearching ? "Searching…" : "No notes match “\(query)”, in titles or text.")
+                            .coreFont(size: MacTextSize.body)
                             .foregroundStyle(GlassInk.secondary).padding(Space.s2)
                     }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
@@ -177,6 +178,8 @@ private struct LorePalettePanel: View {
             key: model.paletteHits.isEmpty ? "↩" : "⌘↩"
         ) { model.create(titled: words) }
         guard !model.paletteHits.isEmpty else {
+            // No answer yet: Return must not make a note that may be there already.
+            if model.paletteSearching { return [] }
             var rows = [create]
             if !model.paletteSearchedTrash, !model.trash.isEmpty {
                 rows.append(

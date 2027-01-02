@@ -25,9 +25,11 @@ struct LoreScreen: View {
             }
             .overlay(alignment: .topLeading) {
                 if model.drawerShown && !pinned {
+                    let margin = width == .narrow ? Space.s4 : Space.s6
                     LoreDrawer(width: width)
                         .frame(width: width == .narrow ? proxy.size.width - Space.s4 * 2 : LoreLayout.drawerFloating)
-                        .padding(width == .narrow ? Space.s4 : Space.s6)
+                        // Under the top bar, so the title never lies over the drawer's own button (2027-01-01 walk).
+                        .padding(EdgeInsets(top: LoreLayout.topBar, leading: margin, bottom: margin, trailing: margin))
                         .transition(.coreSlideOver(from: .leading, reduce: reduce))
                 }
             }
@@ -38,6 +40,7 @@ struct LoreScreen: View {
             .animation(Motion.modal(model.paletteQuery != nil, reduce), value: model.paletteQuery == nil)
             .animation(Motion.calm(Motion.out(Motion.ui), reduce), value: pinned)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .onChange(of: width == .narrow, initial: true) { model.narrow = width == .narrow }
         }
         .onAppear { model.start() }
         // Core back, or Lore back in front: what couldn't open before (today's note, a Core without Lore) is asked again.
@@ -111,7 +114,7 @@ extension LoreModel {
         if editorFocused, paletteQuery == nil { return false }
         if paletteQuery != nil {
             paletteQuery = nil
-        } else if drawerShown, !drawerPinned {
+        } else if drawerShown, !drawerDocked {
             drawerShown = false
         } else if renamingFolder != nil {
             renamingFolder = nil
@@ -169,6 +172,8 @@ enum LoreLayout {
     }
     static let settingsSelect: CGFloat = 240
     static let row: CGFloat = 30
+    /// The page's top bar with the space above it.
+    static let topBar = Space.s2 + MacSize.controlLg + Space.s3
     /// An empty or no-match state card on All Notes.
     static let emptyCard: CGFloat = 520
     /// A note row inside an open folder starts here, under the folder's name.
