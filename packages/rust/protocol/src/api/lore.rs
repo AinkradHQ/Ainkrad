@@ -11,7 +11,7 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::ErrorBody;
-use crate::ids::{DeviceId, NoteFolderId, NoteId};
+use crate::ids::{DeviceId, NoteFolderId, NoteId, SessionId};
 
 /// The most bytes a note's body holds.
 pub const MAX_NOTE_BODY: usize = 1_000_000;
@@ -206,6 +206,9 @@ pub struct NoteVersion {
     /// `None` when that device is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_id: Option<DeviceId>,
+    /// The AI Session that saved it; `None` for a person's save, and when the session is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionId>,
     /// How it came to be.
     pub kind: VersionKind,
     /// The title then.

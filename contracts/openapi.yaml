@@ -4147,6 +4147,7 @@ components:
         at: { type: string, format: date-time }
         device: { type: string, description: "The device that saved it, by name as it was then (an app, a laptop's CLI, a machine)" }
         device_id: { type: string, description: "Absent when that device is gone" }
+        session_id: { type: string, description: "The AI Session that saved it; absent for a person's save, and when it is gone" }
         kind: { type: string, enum: [created, edited, merged, restored], description: "merged: a save Core merged with another device's; restored: an old version put back. Clients show kinds they don't know as edited" }
         title: { type: string }
         words_added: { type: integer, description: "Against the version before" }

@@ -16,6 +16,8 @@ use crate::models::{Device, Project, Session, State};
 
 /// The context key that holds the AI Session's name for the rest of the request.
 const AI_BY: &str = "lore.ai_by";
+/// The context key that holds its id.
+const AI_SESSION: &str = "lore.ai_session";
 /// The longest name a version keeps for a session.
 const NAME: usize = 120;
 
@@ -51,6 +53,7 @@ pub async fn admit(machine: &Device, id: &str) -> laravel::Result<()> {
         .take(NAME)
         .collect();
     context::add_hidden(AI_BY, name);
+    context::add_hidden(AI_SESSION, id.to_owned());
     Ok(())
 }
 
@@ -61,6 +64,7 @@ impl By {
             Some(name) => Self {
                 name,
                 id: Some(device.id.clone()),
+                session_id: context::get_hidden::<String>(AI_SESSION),
             },
             None => Self::from(device),
         }
