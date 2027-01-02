@@ -54,7 +54,7 @@ final class LoreModel {
     @ObservationIgnored var coreVersion = 0
     @ObservationIgnored var coreBody = ""
     /// The note asked for last: an older open that answers late doesn't take the page.
-    @ObservationIgnored private var requested: String?
+    @ObservationIgnored private(set) var requested: String?
     /// The open note as last loaded (with its body), so the page draws at once while lists change.
     var current: NoteItem?
     private(set) var backStack: [String] = []
@@ -270,6 +270,7 @@ final class LoreModel {
                 }
                 show(note, remember: remember && currentID != id, stays: stays)
             } catch {
+                if requested == id, currentID == nil { requested = nil }
                 showToast(ToastItem("Unable to open the note. \(error.line)", kind: .error))
             }
         }

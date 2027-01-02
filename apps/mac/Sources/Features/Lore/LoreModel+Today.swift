@@ -6,11 +6,12 @@ import Foundation
 extension LoreModel {
     /// The first show: today's note, or the last one open when Settings says so. A Core found without Lore is asked
     /// again (the card says "Update Core, then reopen Lore"). Asked for All Notes or Trash first (the Note menu), the
-    /// note loads behind it.
+    /// note loads behind it; a note asked for first (the launcher) is the one that opens.
     func start() {
         if coreLacksLore { return retryLore(quiet: true) }
         guard currentID == nil else { return }
         scopePending()
+        guard requested == nil else { return }
         let last = Prefs.loreLastNote.read(defaults)
         if !Prefs.loreOpenOnToday.read(defaults), !last.isEmpty {
             open(last, remember: false, stays: place != .page)

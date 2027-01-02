@@ -63,6 +63,18 @@ struct LoreHistoryTests {
         #expect(model.place == .all)
     }
 
+    @Test func aNoteAskedForBeforeLoreWasShownIsTheOneThatOpens() async {
+        let source = FakeLoreSource()
+        source.holdNotes = ["qw"]
+        let model = LoreModel(source: source, defaults: Scratch().defaults, pending: .memory)
+        model.open("qw")
+        model.start()
+        #expect(await until { source.isHoldingNote("qw") })
+        source.releaseNote("qw")
+        #expect(await until { model.currentID == "qw" })
+        #expect(!source.calls.asked.contains { $0.hasPrefix("today") })
+    }
+
     @Test func aPickedRowThatANewerSaveFoldsInIsPutAway() {
         let model = LoreModel(source: FakeLoreSource(), defaults: Scratch().defaults, pending: .memory)
         model.showVersions([version(2, seconds: 100)])
