@@ -62,7 +62,7 @@ pub enum Out {
 
 struct Live {
     runner: String,
-    /// A person named it: its shell's title is never shown over the name.
+    /// [`Terminal::renamed`]: its shell's title is never shown over its name.
     renamed: bool,
     /// The title its shell set; never stored.
     title: Option<String>,

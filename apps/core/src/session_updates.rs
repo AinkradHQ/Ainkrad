@@ -295,6 +295,7 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         (_, State::Working) => Some(laravel::now().timestamp()),
         _ => None,
     };
+    let was = session.title.clone();
     update!(session {
         state,
         working_since,
@@ -310,6 +311,7 @@ pub async fn save(session: &mut Session, snapshot: Snapshot) -> laravel::Result<
         needs: needs.and_then(|needs| serde_json::to_value(needs).ok())
     })
     .await?;
+    crate::terminals::follow_session(&session.id, &was, &session.title).await?;
     event_log::append("session.updated", &session.id, session.to_api()).await?;
     Ok(())
 }

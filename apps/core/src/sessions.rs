@@ -354,8 +354,10 @@ pub async fn edit(
         Some(false) => None,
         None => session.archived_at,
     };
+    let was = session.title.clone();
     db::transaction(async |_| {
         update!(session { title, archived_at }).await?;
+        crate::terminals::follow_session(&session.id, &was, &session.title).await?;
         event_log::append("session.updated", &session.id, session.to_api()).await?;
         Ok(())
     })

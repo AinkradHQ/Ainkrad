@@ -23,10 +23,12 @@ use crate::models::{EndReason, Project, Session, TermState, Terminal, Unstored};
 pub mod attach;
 mod cleanup;
 pub mod relay;
+mod titles;
 
 pub use cleanup::{Limits, sweep, sweep_with, touch};
 
 pub use relay::Relay;
+pub(crate) use titles::follow_session;
 
 /// A terminal to open, as checked by its handler.
 pub struct NewTerminal {
@@ -97,14 +99,16 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         if open >= MAX_PER_MACHINE as u64 {
             return Err(problem(409, term::too_many()));
         }
-        // A title given here is a label (a restart keeps the old one); only a rename locks
-        // the shell's title out.
+        // A title given here is a label (a restart keeps the old one); a rename locks the
+        // shell's title out, as does an AI Session's folder: its terminal keeps the session's
+        // title, not the shell's raw path.
+        let renamed = matches!(new.folder, TerminalFolder::Session { .. });
         let terminal = create!(Terminal {
             id: String::from(TerminalId::generate()),
             runner_id: new.runner_id.clone(),
             folder: Json(new.folder.clone()),
             title: new.title.clone().unwrap_or_else(|| label.clone()),
-            renamed: false,
+            renamed,
             state: TermState::Running,
             host_id: new.host_id.clone(),
         })
@@ -120,7 +124,7 @@ pub async fn create(new: NewTerminal) -> laravel::Result<Terminal> {
         &terminal.id,
         &new.runner_id,
         (new.cols, new.rows),
-        false,
+        terminal.renamed,
         false,
     );
     let frame = Down::TermOpen(term::Open {
