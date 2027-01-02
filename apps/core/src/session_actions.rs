@@ -7,7 +7,7 @@ use laravel::db;
 use laravel::model::update;
 
 use crate::brain::remind;
-use crate::decisions::permission;
+use crate::decisions::{permission, session_model};
 use crate::event_log;
 use crate::http::errors::problem;
 use crate::hub::Hub;
@@ -229,11 +229,24 @@ pub async fn set_mode(mut session: Session, mode: String) -> laravel::Result<()>
 pub async fn set_config(session: Session, id: String, value: String) -> laravel::Result<()> {
     check(&session, Action::Mode, "This session is over.")?;
     let theirs = (id == "model").then(|| value.clone());
+    // A new model is said in the thread, where the agent takes it: a turn under way ends on the
+    // one before, and nothing else records that the session ran on both.
+    let note = match theirs
+        .as_ref()
+        .filter(|model| session.model.as_ref() != Some(*model))
+    {
+        Some(model) => {
+            let offered = session.offered_models().await?.unwrap_or_default();
+            let name = session_model::name(&offered, model);
+            Some(format!("Model changed to {name}."))
+        }
+        None => None,
+    };
     let frame = Down::SessionConfig {
         session_id: session.id.clone().into(),
         config_id: id,
         value,
-        note: None,
+        note,
     };
     let Some(model) = theirs else {
         return send(&session, frame).await;

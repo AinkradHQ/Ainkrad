@@ -315,7 +315,8 @@ async fn a_turn_is_stored_once_and_moves_the_session(app: Application) {
         .assert_status(202);
     assert!(matches!(
         next(&mut machine).await,
-        Down::SessionConfig { config_id, value, .. } if config_id == "model" && value == "haiku"
+        Down::SessionConfig { config_id, value, note, .. }
+            if config_id == "model" && value == "haiku" && note.as_deref() == Some("Model changed to haiku.")
     ));
 
     let events = app.get("/api/events").token(&token).await.json();

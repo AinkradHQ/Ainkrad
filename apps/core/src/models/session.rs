@@ -106,6 +106,16 @@ pub struct Session {
 }
 
 impl Session {
+    /// The models its agent offers on its machine; `None` when the machine is gone.
+    pub async fn offered_models(&self) -> laravel::Result<Option<Vec<api::Choice>>> {
+        let Some(machine) = super::Device::find(&self.runner_id).await? else {
+            return Ok(None);
+        };
+        let mut agents = machine.to_runner(true).agents.into_iter();
+        let agent = agents.find(|agent| agent.id == self.agent);
+        Ok(Some(agent.map(|agent| agent.models).unwrap_or_default()))
+    }
+
     /// It has a worktree per repo, so a change must name its repo.
     pub fn across_repos(&self) -> bool {
         self.repos.0.len() > 1
