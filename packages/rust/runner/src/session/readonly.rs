@@ -16,37 +16,62 @@ mod command;
 pub(super) fn only_reads(tool_call: &Value, root: &str) -> bool {
     let root = Path::new(root);
     let input = &tool_call["rawInput"];
-    match tool_call["kind"].as_str() {
-        Some("read" | "search") => {
-            let locations = tool_call["locations"].as_array().into_iter().flatten();
-            // A glob's pattern can name a folder of its own (`/etc/*`); a search's regex rarely
-            // starts like a path, and asks when it does.
-            let pattern = input["pattern"]
+    let looks = matches!(tool_call["kind"].as_str(), Some("read" | "search"));
+    // An agent may call a shell command a read (`cat a.rs`): it is checked as the command it is.
+    if tool_call["kind"] == "execute" || (looks && !input["command"].is_null()) {
+        let cwd = input["cwd"].as_str().unwrap_or_default();
+        return inside(cwd, root, root)
+            && input["command"]
                 .as_str()
-                .filter(|pattern| pattern.starts_with(['/', '~']) || pattern.contains(".."));
-            [&input["path"], &input["file_path"]]
-                .into_iter()
-                .chain(locations.map(|location| &location["path"]))
-                .filter_map(Value::as_str)
-                .chain(pattern)
-                .all(|path| inside(path, root, root))
+                .is_some_and(|command| command::only_reads(command, root, root.join(cwd)));
+    }
+    let locations = tool_call["locations"].as_array().into_iter().flatten();
+    let named: Vec<&Value> = (["path", "file_path", "filePath", "notebook_path"].into_iter())
+        .map(|key| &input[key])
+        .chain(locations.map(|location| &location["path"]))
+        .filter(|path| !path.is_null())
+        .collect();
+    let mut elsewhere = Vec::new();
+    places(input, &mut elsewhere);
+    // A read names what it reads; a search that names no folder looks through the one it runs in.
+    // A path that isn't text is one nobody checked.
+    looks
+        && (tool_call["kind"] == "search" || !named.is_empty())
+        && (named.into_iter())
+            .all(|path| path.as_str().is_some_and(|path| inside(path, root, root)))
+        && elsewhere.into_iter().all(|path| inside(path, root, root))
+}
+
+/// Every text in a step's input that could name a place outside the folder, under whatever name
+/// its agent gives it: one that starts at the top or at home, or climbs. A glob's pattern can
+/// name a folder of its own (`/etc/*`); a search's regex rarely starts like a path, and asks when
+/// it does.
+// ponytail: a path under a name this code doesn't know is read as written: one through a link
+// in the folder isn't followed.
+fn places<'a>(input: &'a Value, found: &mut Vec<&'a str>) {
+    match input {
+        Value::String(text) if text.starts_with(['/', '~']) || text.contains("..") => {
+            found.push(text);
         }
-        Some("execute") => {
-            let cwd = input["cwd"].as_str().unwrap_or_default();
-            inside(cwd, root, root)
-                && input["command"]
-                    .as_str()
-                    .is_some_and(|command| command::only_reads(command, root, root.join(cwd)))
-        }
-        _ => false,
+        Value::Array(items) => items.iter().for_each(|item| places(item, found)),
+        Value::Object(fields) => fields.values().for_each(|field| places(field, found)),
+        _ => {}
     }
 }
 
-/// A command's request: whether it is given `root` (or a folder in it) to run in, or none.
+/// A command's request: whether it is given `root` (or a folder in it) to run in, or none, and
+/// spells that folder's own path nowhere past a leading `cd` to it. With its paths shortened for
+/// Core, `/…/ses_1/git push` would read as `git push`, which it is not.
 pub(super) fn runs_inside(tool_call: &Value, root: &str) -> bool {
+    let bare = root.trim_end_matches('/');
+    let input = &tool_call["rawInput"];
+    let spells_it = input["command"].as_str().is_some_and(|command| {
+        let cd = format!("cd {bare} && ");
+        command.strip_prefix(&cd).unwrap_or(command).contains(bare)
+    });
     let root = Path::new(root);
-    let cwd = tool_call["rawInput"]["cwd"].as_str().unwrap_or_default();
-    tool_call["kind"] == "execute" && inside(cwd, root, root)
+    let cwd = input["cwd"].as_str().unwrap_or_default();
+    tool_call["kind"] == "execute" && inside(cwd, root, root) && !spells_it
 }
 
 /// The commands a command's request runs, when there are several: each with whether it only
@@ -255,289 +280,54 @@ fn runs_by_itself(name: &str) -> bool {
         || ENDS.iter().any(|end| name.ends_with(end))
 }
 
-/// Whether `path`, read from `cwd`, stays in `root`: never `~`, no `..` out of it, and, when it
-/// exists, no symlink out of it either.
-fn inside(path: &str, root: &Path, cwd: &Path) -> bool {
+/// `path`, read from `cwd`, with its `.` and `..` followed by name. `None` for `~`, and for one
+/// that climbs past the top.
+fn named(path: &str, cwd: &Path) -> Option<PathBuf> {
     if path.starts_with('~') {
-        return false;
+        return None;
     }
-    let mut resolved = PathBuf::new();
+    let mut named = PathBuf::new();
     for part in cwd.join(path).components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !resolved.pop() {
-                    return false;
+                if !named.pop() {
+                    return None;
                 }
             }
-            part => resolved.push(part),
+            part => named.push(part),
         }
     }
+    Some(named)
+}
+
+/// Whether `path`, read from `cwd`, stays in `root`: never `~`, no `..` out of it, and, when it
+/// exists, no symlink out of it either. A program follows `..` on the disk, through whatever
+/// link comes before it (`link/../x` is read where the link leads), so a path that climbs is
+/// only inside when it is there to follow.
+fn inside(path: &str, root: &Path, cwd: &Path) -> bool {
+    let Some(named) = named(path, cwd) else {
+        return false;
+    };
+    let read = cwd.join(path);
+    let climbs = read.components().any(|part| part == Component::ParentDir);
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_owned());
-    resolved.starts_with(root)
-        && std::fs::canonicalize(&resolved)
-            .ok()
-            .is_none_or(|real| real.starts_with(&real_root))
+    named.starts_with(root)
+        && match std::fs::canonicalize(&read) {
+            Ok(real) => real.starts_with(&real_root),
+            Err(_) => !climbs,
+        }
+}
+
+/// The folder `path` names, read from `cwd`, when it is in `root` by plain folder names: no
+/// symlink on its way, so the shell (which follows a later `..` by name) and a program (which
+/// follows it on the disk) mean the same place.
+fn folder(path: &str, root: &Path, cwd: &Path) -> Option<PathBuf> {
+    let named = named(path, cwd)?;
+    let under = named.strip_prefix(root).ok()?;
+    let real = std::fs::canonicalize(&named).ok()?;
+    (real.is_dir() && real == std::fs::canonicalize(root).ok()?.join(under)).then_some(named)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{edits_inside, only_reads, parts, runs_inside};
-    use serde_json::json;
-
-    const ROOT: &str = "/s/work/ses_1/";
-
-    fn shell(command: &str) -> serde_json::Value {
-        json!({ "kind": "execute", "rawInput": { "command": command } })
-    }
-
-    #[test]
-    fn a_bundle_names_its_parts_and_a_command_says_where_it_runs() {
-        let bundle = "git status; git switch -c fix/a && cd /etc && ls; cat 'a b.txt' | grep x";
-        let named: Vec<(String, bool)> = (parts(&shell(bundle), ROOT).into_iter())
-            .map(|part| (part.command, part.reads))
-            .collect();
-        let part = |command: &str, reads| (command.to_owned(), reads);
-        assert_eq!(
-            named,
-            [
-                part("git status", true),
-                part("git switch -c fix/a", false),
-                part("cd /etc", false),
-                // After a `cd` out of the folder, a look is a look elsewhere.
-                part("ls", false),
-                part("cat a b.txt", false),
-                part("grep x", false),
-            ]
-        );
-        // One command has no parts to name, and neither has one a shell reads more into.
-        assert!(parts(&shell("git push origin main"), ROOT).is_empty());
-        assert!(parts(&shell("git status; echo $(id) > x"), ROOT).is_empty());
-
-        assert!(runs_inside(&shell("git push"), ROOT));
-        let at = |cwd: &str| json!({ "kind": "execute", "rawInput": { "command": "git push", "cwd": cwd } });
-        assert!(runs_inside(&at("/s/work/ses_1/web"), ROOT));
-        assert!(!runs_inside(&at("/s/work/other"), ROOT));
-        assert!(!runs_inside(&json!({ "kind": "edit" }), ROOT));
-    }
-
-    #[test]
-    fn looking_runs_and_changing_asks() {
-        for reads in [
-            "git status",
-            "ls -la",
-            "cat src/greet.py",
-            "cat /s/work/ses_1/src/greet.py",
-            "cd ainkrad-sandbox && git log --oneline | head -5",
-            "grep -rn shout . | wc -l",
-            "find . -name '*.py'",
-            "cd ainkrad-sandbox && git status --short | head; ls; cat AGENTS.md 2>/dev/null || true",
-            "git log --oneline -5 2>&1 | head -3",
-            "git log --format='%an <%ae>' | sort | uniq -c",
-            "grep -E 'shout|greet' src/greet.py",
-            "sed -n '1,40p' src/greet.py",
-            "git branch -a",
-            "git ls-tree -r HEAD --name-only",
-            "git -C ainkrad-sandbox log --oneline main..HEAD",
-            "git --no-pager show HEAD:src/greet.py",
-            "git remote -v",
-            "git stash list",
-            "git fetch origin fix/login",
-            // Behind the output filter `rtk`.
-            "rtk git log --oneline -5",
-            "rtk read src/greet.py",
-            "rtk proxy ls -la",
-            "rtk grep -rn shout .",
-            // GitHub, asked and not told.
-            "gh pr view 12 --json title,body",
-            "rtk gh pr diff 12",
-            "gh run view 99 --log 2>&1 | head -50",
-            "gh api /repos/o/r/pulls/1/comments --paginate",
-        ] {
-            assert!(only_reads(&shell(reads), ROOT), "{reads} only reads");
-        }
-        for changes in [
-            "rm -rf build",
-            "git commit -m x",
-            "git branch -D main",
-            "cat a > b",
-            "cat a 2>/dev/null > b",
-            "echo $(rm x)",
-            "find . -delete",
-            "python3 -m unittest",
-            "ls; rm x",
-            "ls\nrm x",
-            "git diff --output=x",
-            "sort -o x y",
-            "sort --compress-program=sh x",
-            "rg --pre sh x",
-            "find . -fprint0 x",
-            "cat 'a",
-            "tree -o out",
-            "uniq a b",
-            "sed -i s/a/b/ x",
-            "sed -n '1,5w out' x",
-            "git branch new",
-            "git tag v1",
-            "git stash",
-            "git remote add x y",
-            "git -c core.fsmonitor=x status",
-            "git grep -Oless x",
-            "git fetch origin main:main",
-            "git fetch https://example.com/x.git",
-            "git -C ainkrad-sandbox diff --no-index a b",
-            "rtk run rm -rf x",
-            "rtk env",
-            "rtk proxy rm x",
-            "gh pr merge 12",
-            "gh pr view 12 --web",
-            "gh api -X DELETE repos/o/r",
-            "gh api repos/o/r/issues -f title=x",
-            "gh api graphql -f query=x",
-            "gh auth token",
-        ] {
-            assert!(!only_reads(&shell(changes), ROOT), "{changes} asks");
-        }
-        assert!(only_reads(&json!({ "kind": "read" }), ROOT));
-        assert!(!only_reads(&json!({ "kind": "edit" }), ROOT));
-        assert!(!only_reads(&json!({ "kind": "execute" }), ROOT));
-    }
-
-    #[test]
-    fn looking_outside_the_worktree_asks() {
-        for outside in [
-            "cat ~/.ssh/id_rsa",
-            "cat /etc/passwd",
-            "cd /tmp && ls",
-            "cd .. && ls",
-            "cat ../ses_2/a.rs",
-            "cat src/../../ses_2/a.rs",
-            "ls /s/work/ses_10",
-            "cd",
-            "cd -",
-            "grep --file=/etc/passwd x",
-            "grep -f/etc/passwd x",
-            "cd src || cat ../x",
-            "cat </etc/passwd",
-            "cat {/etc/passwd,x}",
-            r"cat \/etc/passwd",
-            "rtk read ~/.ssh/id_rsa",
-            "rtk read /etc/passwd",
-            "git -C /tmp log",
-            "grep -E 'a|b' /etc/passwd",
-            "cat '../ses_2/a.rs'",
-        ] {
-            assert!(!only_reads(&shell(outside), ROOT), "{outside} asks");
-        }
-        let read = |path: &str| json!({ "kind": "read", "rawInput": { "file_path": path }, "locations": [{ "path": path }] });
-        assert!(only_reads(&read("/s/work/ses_1/src/a.rs"), ROOT));
-        assert!(!only_reads(&read("/etc/passwd"), ROOT));
-        assert!(!only_reads(&read("~/.ssh/id_rsa"), ROOT));
-        let search = json!({ "kind": "search", "rawInput": { "path": "/s/work" } });
-        assert!(!only_reads(&search, ROOT));
-        let glob = json!({ "kind": "search", "rawInput": { "pattern": "/etc/*" } });
-        assert!(!only_reads(&glob, ROOT));
-        let grep = json!({ "kind": "search", "rawInput": { "pattern": "fn main", "path": ROOT } });
-        assert!(only_reads(&grep, ROOT));
-        let elsewhere =
-            json!({ "kind": "execute", "rawInput": { "command": "ls", "cwd": "/tmp" } });
-        assert!(!only_reads(&elsewhere, ROOT));
-    }
-
-    #[test]
-    fn a_symlink_out_of_the_worktree_asks() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::write(outside.path().join("secret"), "x").unwrap();
-        std::fs::write(root.path().join("mine"), "x").unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.path().join("out")).unwrap();
-        let root = format!("{}/", root.path().display());
-        assert!(only_reads(&shell("cat mine"), &root));
-        assert!(!only_reads(&shell("cat out/secret"), &root));
-        assert!(!only_reads(&shell("cd out && ls"), &root));
-    }
-
-    #[test]
-    fn only_a_plain_edit_inside_the_worktree_is_one_core_may_answer() {
-        let dir = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        std::fs::create_dir_all(dir.path().join("docs")).unwrap();
-        std::fs::write(dir.path().join("src/greet.py"), "x").unwrap();
-        std::fs::write(dir.path().join("AGENTS.md"), "x").unwrap();
-        let link = |to: &str, name: &str| {
-            std::os::unix::fs::symlink(to, dir.path().join(name)).unwrap();
-        };
-        link(outside.path().to_str().unwrap(), "out");
-        link("../AGENTS.md", "docs/guide.md");
-        link("/nowhere/new", "dangling");
-        let root = format!("{}/", dir.path().display());
-        let edit = |path: &str| json!({ "kind": "edit", "rawInput": { "file_path": path }, "locations": [{ "path": path }] });
-        let inside = format!("{root}src/greet.py");
-        for plain in [
-            inside.as_str(),
-            "src/greet.py",
-            "src/new/deep/a.rs",
-            "notes.txt",
-        ] {
-            assert!(edits_inside(&edit(plain), &root), "{plain} is a plain edit");
-        }
-        let git_hook = format!("{root}.git/hooks/pre-commit");
-        for asks in [
-            "/etc/hosts",
-            "../ses_2/src/a.rs",
-            "docs/../src/greet.py",
-            "~/.zshrc",
-            "",
-            ".",
-            "file:///etc/hosts",
-            // Through a link: out of the folder, to a file that runs by itself, to nowhere.
-            "out/.zshenv",
-            "docs/guide.md",
-            "dangling",
-            git_hook.as_str(),
-            "src/.GIT/config",
-            ".github/workflows/ci.yml",
-            "AGENTS.md",
-            "AGENT\u{17f}.md",
-            "web/package.json",
-            ".claude/settings.json",
-            "opencode.json",
-            ".env.local",
-            ".cargo/config.toml",
-            "Makefile",
-            "Jenkinsfile",
-            "Dockerfile.dev",
-            "composer.json",
-            ".mcp.json",
-            "deploy/server.pem",
-            "web/vite.config.ts",
-            "Package.swift",
-            "id_ed25519",
-        ] {
-            assert!(!edits_inside(&edit(asks), &root), "{asks} asks");
-        }
-        // One path outside is enough, in its locations or in its diff.
-        let two = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" }, "locations": [{ "path": "/etc/hosts" }] });
-        assert!(!edits_inside(&two, &root));
-        let diff = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" },
-            "content": [{ "type": "diff", "path": "Makefile", "newText": "x" }] });
-        assert!(!edits_inside(&diff, &root));
-        let unreadable = json!({ "kind": "edit", "rawInput": { "file_path": "src/a.rs" }, "locations": [{ "path": 7 }] });
-        assert!(!edits_inside(&unreadable, &root));
-        // A patch names its files only as places: what it does to them isn't said, so it asks.
-        let patch = json!({ "kind": "edit", "locations": [{ "path": "src/greet.py" }] });
-        assert!(!edits_inside(&patch, &root));
-        assert!(!edits_inside(
-            &json!({ "kind": "edit", "rawInput": {} }),
-            &root
-        ));
-        // Deleting, moving and running are never plain edits, and nothing is in a folder that
-        // isn't there.
-        for kind in ["delete", "move", "execute", "other"] {
-            let step = json!({ "kind": kind, "rawInput": { "file_path": "src/a.rs" } });
-            assert!(!edits_inside(&step, &root), "{kind} asks");
-        }
-        assert!(!edits_inside(&edit("src/a.rs"), "/s/work/ses_1/"));
-    }
-}
+mod tests;

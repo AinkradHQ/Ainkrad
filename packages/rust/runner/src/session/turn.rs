@@ -134,14 +134,20 @@ pub(super) fn mode_ids(answer: &Value) -> Vec<String> {
 
 /// Every string in `value` with the worktree `root` taken out, so `/…/work/ses_1/src/a.rs` reads `src/a.rs`.
 /// A command's leading `cd <worktree> && ` goes too, and the bare worktree reads `.` (2026-12-25 walk:
-/// steps showed the machine's work path).
+/// steps showed the machine's work path). A program in the worktree keeps saying so:
+/// `/…/ses_1/git push` reads `./git push`, never `git push`.
 pub(super) fn relative(value: &mut Value, root: &str) {
     let bare = root.trim_end_matches('/');
     match value {
         Value::String(s) if !bare.is_empty() && s.contains(bare) => {
             let cd = format!("cd {bare} && ");
             let rest = s.strip_prefix(&cd).unwrap_or(s);
-            *s = dot(&rest.replace(root, ""), bare);
+            let here = if rest.starts_with(root) && rest.contains(' ') {
+                "./"
+            } else {
+                ""
+            };
+            *s = format!("{here}{}", dot(&rest.replace(root, ""), bare));
         }
         Value::Array(items) => items.iter_mut().for_each(|item| relative(item, root)),
         Value::Object(map) => map.values_mut().for_each(|field| relative(field, root)),
@@ -185,6 +191,10 @@ mod tests {
         let mut siblings = json!("ls /s/work/ses_10/x /s/work/ses_1.bak '/s/work/ses_1'");
         relative(&mut siblings, "/s/work/ses_1/");
         assert_eq!(siblings, "ls /s/work/ses_10/x /s/work/ses_1.bak '.'");
+        // A program in the worktree is not the one of that name on the machine.
+        let mut own = json!("/s/work/ses_1/git push origin /s/work/ses_1/x");
+        relative(&mut own, "/s/work/ses_1/");
+        assert_eq!(own, "./git push origin x");
     }
 
     #[test]
