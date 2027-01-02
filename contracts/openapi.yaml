@@ -3137,8 +3137,8 @@ paths:
       summary: The commands the person always allows, per project
       description: |
         The person's own standing answers, made from a request ("Always allow `gh pr merge --squash` in this
-        project"). A rule covers a command word for word: only a number and the text of a commit's message or a
-        pull request's title and body may differ. A session's request for such a command, in the rule's project,
+        project"). A rule covers a command word for word: only the number of a pull request, an issue or a run
+        (`gh pr merge 12`) and the text of a commit's message or a pull request's title and body may differ. A session's request for such a command, in the rule's project,
         is answered with its allow-once option at once, in every mode: its answer row carries `rule`. Nothing else
         is ever covered: not a bundle of commands, a pipe or a redirect, not a command with any other quoted
         word, one given another folder to run in or a path outside the session's folder, and never an edit. Once
@@ -3869,7 +3869,8 @@ components:
           type: string
           description: >-
             What a rule for the command would cover (`gh pr merge --squash`: the command word for word,
-            without a number and without what a commit or a pull request says), when the person can always
+            without the number of its pull request, issue or run and without what a commit or a pull
+            request says), when the person can always
             allow it: `POST /permission-rules`. Said by Core, for one plain command that runs inside the
             session's folder; never for a bundle, a pipe, a redirect, a program without a subcommand, a
             quoted word of any other kind, or a path outside the folder.

@@ -72,7 +72,9 @@ pub fn brings_in(step: &serde_json::Value) -> bool {
 /// `gh issue view 5 --comments`, `curl …`: a command that prints what others wrote elsewhere.
 /// Its machine lets `gh` look without asking, so nothing else would notice.
 fn asks_elsewhere(command: &str) -> bool {
-    command.split(['|', ';', '&', '\n']).any(|part| {
+    // Quotes are taken off as the shell does: `"gh" pr 'view' 5` is the same command.
+    let plain = command.replace(['\'', '"', '\\'], "");
+    plain.split(['|', ';', '&', '\n']).any(|part| {
         let mut words =
             (part.split_whitespace()).skip_while(|word| matches!(*word, "rtk" | "proxy"));
         match words.next() {

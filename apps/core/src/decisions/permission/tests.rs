@@ -90,6 +90,7 @@ fn a_fetch_or_an_unknown_tool_given_an_address_or_a_search_brings_text_in() {
     assert!(brings_in(&ran("gh issue view 5 --comments")));
     assert!(brings_in(&ran("cd web && rtk gh pr view 12 | head")));
     assert!(brings_in(&ran("curl https://example.test")));
+    assert!(brings_in(&ran("\"gh\" pr 'view' 5 --comments")));
     assert!(!brings_in(&ran("gh pr checks 12")));
     assert!(!brings_in(&ran("cargo test")));
     let talk =

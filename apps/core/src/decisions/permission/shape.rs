@@ -114,21 +114,22 @@ pub(super) fn of(command: &str) -> Option<String> {
 }
 
 /// What a standing rule covers ([`crate::permission_rules`]): `command` word for word, so two
-/// commands under one rule differ by nothing a program acts on. Only a number (`gh pr merge 12`)
-/// and what a commit or a pull request says (`-m "…"`, `--title "…"`) are left out. A command
-/// without a kind has none, and neither has one with any other quoted word: it could hold
-/// anything (`git rebase -x 'curl … | sh'`).
+/// commands under one rule differ by nothing a program acts on. Only the number of a pull
+/// request, an issue or a run (`gh pr merge 12`) and what a commit or a pull request says
+/// (`-m "…"`, `--title "…"`) are left out. A command without a kind has none, and neither has
+/// one with any other quoted word: it could hold anything (`git rebase -x 'curl … | sh'`).
 pub(super) fn rule(command: &str) -> Option<String> {
     of(command)?;
     let words = words(command)?;
     let says = says(&words);
+    let numbered = numbered(&words);
     let mut kept: Vec<&str> = Vec::new();
-    let mut words = words.iter();
-    while let Some(word) = words.next() {
+    let mut words = words.iter().enumerate();
+    while let Some((at, word)) = words.next() {
         if word.quoted {
             return None;
         }
-        if !kept.is_empty() && word.text.bytes().all(|digit| digit.is_ascii_digit()) {
+        if Some(at) == numbered {
             continue;
         }
         kept.push(&word.text);
@@ -139,16 +140,39 @@ pub(super) fn rule(command: &str) -> Option<String> {
     Some(kept.join(" "))
 }
 
+/// The command's first three words, past an `rtk` or `rtk proxy` in front, with where the third
+/// is.
+fn named(words: &[Word]) -> (Option<&str>, Option<&str>, Option<&str>, usize) {
+    let front = (words.iter()).take_while(|word| matches!(word.text.as_str(), "rtk" | "proxy"));
+    let front = front.count();
+    let word = |at: usize| words.get(front + at).map(|word| word.text.as_str());
+    (word(0), word(1), word(2), front + 2)
+}
+
 /// The options whose next word is what the command says, not what it does: a commit's message,
-/// a pull request's or an issue's title and body.
+/// a pull request's or an issue's title and body. Only for the verbs where they mean that:
+/// `gh pr checkout -b` names a branch.
 fn says(words: &[Word]) -> &'static [&'static str] {
-    let mut named = (words.iter().map(|word| word.text.as_str()))
-        .skip_while(|word| matches!(*word, "rtk" | "proxy"));
-    match (named.next(), named.next()) {
-        (Some("git"), Some("commit")) => &["-m", "-am", "--message"],
-        (Some("gh"), Some("pr" | "issue")) => &["-t", "--title", "-b", "--body"],
+    match named(words) {
+        (Some("git"), Some("commit"), ..) => &["-m", "-am", "--message"],
+        (Some("gh"), Some("pr" | "issue"), Some(verb), _) if SAYS.contains(&verb) => {
+            &["-t", "--title", "-b", "--body"]
+        }
         _ => &[],
     }
+}
+
+/// The `gh pr` and `gh issue` verbs whose `-t` and `-b` are a title and a body.
+const SAYS: &[&str] = &["create", "edit", "comment", "review", "merge"];
+
+/// Where the number of the pull request, issue or run stands: right after `gh pr <verb>`. Any
+/// other number is what the command does (`--replicas 0`, `git config http.sslVerify 0`).
+fn numbered(words: &[Word]) -> Option<usize> {
+    let (program, thing, _, verb) = named(words);
+    let number = words.get(verb + 1)?;
+    let digits = number.text.bytes().all(|digit| digit.is_ascii_digit());
+    (program == Some("gh") && matches!(thing, Some("pr" | "issue" | "run")) && digits)
+        .then_some(verb + 1)
 }
 
 /// Whether `text` names a path out of the folder the command runs in.
@@ -318,6 +342,10 @@ mod tests {
         assert_eq!(rule("git commit -am 'x'"), is("git commit -am"));
         assert_eq!(rule("rtk git commit -m x"), is("rtk git commit -m"));
         assert_eq!(
+            rule("rtk gh run rerun 41 --failed"),
+            is("rtk gh run rerun --failed")
+        );
+        assert_eq!(
             rule("gh pr create --title 'A' --body 'B' -B main"),
             is("gh pr create --title --body -B main")
         );
@@ -351,6 +379,21 @@ mod tests {
             ),
             ("uv run --no-sync pytest", "uv run --no-sync python evil.py"),
             ("git checkout -m main", "git checkout -m other"),
+            // A number is left out only where it names a pull request, an issue or a run.
+            ("git config http.sslVerify", "git config http.sslVerify 0"),
+            ("gh workflow run 111", "gh workflow run 222"),
+            (
+                "kubectl scale deploy/web --replicas 3",
+                "kubectl scale deploy/web --replicas 0",
+            ),
+            ("git reset --hard", "git reset --hard 1234567"),
+            ("gh pr merge 12 --squash", "gh pr merge 12 34 --squash"),
+            // `-b` is a body only where the verb takes one.
+            (
+                "gh pr checkout 12 -f -b review",
+                "gh pr checkout 99 -f -b development",
+            ),
+            ("gh issue develop 5 -b main", "gh issue develop 5 -b other"),
         ] {
             assert!(rule(one).is_some(), "{one}");
             assert_ne!(rule(one), rule(other), "{one}");
