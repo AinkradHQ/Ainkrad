@@ -43,6 +43,8 @@ struct SessionTerminalTab: View {
                             Label("Pop Out", systemImage: "arrow.up.forward.square")
                         }
                         .buttonStyle(CoreButtonStyle(size: .small))
+                        // In a narrow panel the chip beside it gives way: the button's two words wrapped.
+                        .fixedSize()
                         .help("Move this terminal to the Terminals app")
                         CoreIconButton(
                             symbol: "arrow.up.left.and.arrow.down.right",

@@ -421,18 +421,19 @@ struct TimelineColumn: Equatable, Identifiable {
 }
 
 extension TimelineEvent {
-    /// The kind in words, with its pull request: "Opened #88", "Asked you a question".
+    /// The kind in words, with its pull request: "Opened #88", "Asked you". Short enough for a tile's first line
+    /// beside the time: "Asked you a question" was cut (2027-01-02 walk); the line under it carries the rest.
     var words: String {
         switch kind {
         case .started: "Started"
         case .working: "Working"
-        case .asked: "Asked you a question"
+        case .asked: "Asked you"
         case .answered: "Answered"
         case .ready: "Ready to review"
         case .prOpened: number.map { "Opened #\($0)" } ?? "Opened a pull request"
         case .prMerged: number.map { "Merged #\($0)" } ?? "Merged a pull request"
         case .done: "Done"
-        case .failed: "Stopped with an error"
+        case .failed: "Failed"
         }
     }
 

@@ -409,8 +409,7 @@ private struct RepoRow: View {
         switch facts?.fetchState {
         case nil: Text("\(repo.defaultBranch ?? "default branch") · asking GitHub…")
         case .cantFetch:
-            HStack(spacing: Space.s1) {
-                Text("Can't fetch").foregroundStyle(GlassInk.amberInk)
+            FaultLine("Can't fetch") {
                 Button("Reconnect GitHub…") { ReconnectGitHub.run(model) }
                     .buttonStyle(CoreButtonStyle(.plain, size: .small))
                     .help(facts?.reason ?? "Sign in to GitHub again so Core can fetch it")
@@ -418,8 +417,7 @@ private struct RepoRow: View {
         case .ok:
             let branch = repo.defaultBranch ?? "default branch"
             if facts?.isEmpty == true {
-                HStack(spacing: Space.s1) {
-                    Text("Empty").foregroundStyle(GlassInk.amberInk)
+                FaultLine("Empty") {
                     Button("Create the First Commit") {
                         Task { await model.createFirstCommit(in: repo, of: project.id) }
                     }

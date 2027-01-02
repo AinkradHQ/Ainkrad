@@ -72,6 +72,30 @@ struct WorkRow<Lead: View, Sub: View, Trailing: View, Actions: View>: View {
     }
 }
 
+/// A row's fault and its fix on one line. Where both don't fit, the fix alone and then the word alone, whole: a
+/// narrow Repos card read "Can't fet… Recon…" (2027-01-02 walk).
+struct FaultLine<Fix: View>: View {
+    let word: String
+    let fix: Fix
+
+    init(_ word: String, @ViewBuilder fix: () -> Fix) {
+        self.word = word
+        self.fix = fix()
+    }
+
+    var body: some View {
+        let said = Text(word).foregroundStyle(GlassInk.amberInk)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Space.s1) {
+                said
+                fix
+            }
+            fix
+            said
+        }
+    }
+}
+
 extension WorkRow where Trailing == EmptyView {
     init(
         title: String, showsActions: Bool = false, @ViewBuilder lead: () -> Lead, @ViewBuilder sub: () -> Sub,
