@@ -173,7 +173,7 @@ async fn place(mut new: NewSession, id: &str) -> laravel::Result<Session> {
 pub(crate) async fn start(hub: &Hub, session: &Session) -> laravel::Result<()> {
     let (frame, told) = start_frame(session).await?;
     hub.send(&session.runner_id, frame).await;
-    crate::brain::brief::given(&told).await;
+    crate::brain::brief::given(&session.id, &told).await;
     Ok(())
 }
 

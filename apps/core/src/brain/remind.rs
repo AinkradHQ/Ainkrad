@@ -4,7 +4,8 @@
 //! the answer worse. What the person typed in the prompt (never what they pasted into it) and
 //! the memories of its place are what leaves Core, with secrets masked. A session is told a
 //! memory this way once, and that counts as a use of it. A memory the Brain proposed that bore
-//! on no prompt of [`FADES`] sessions is archived.
+//! on no prompt of [`FADES`] sessions is archived. A memory kept while a session runs goes with
+//! that session's next prompt without a pick: a new rule is for the work going on, too.
 // ponytail: from a session's second prompt on. Its first carries the brief; memories the page
 // had no room for wait for the second. Pick for the start too once a place outgrows the page.
 // ponytail: a writer that is down costs every prompt its `WAIT`, with the reason in Settings.
@@ -22,6 +23,8 @@ use crate::models::Session;
 
 /// The most memories told with one prompt.
 const MOST: usize = 3;
+/// The most memories kept since a session began that go with one of its prompts.
+const NEW: usize = 5;
 /// The most memories of a place the writer picks from.
 const NOTES: usize = 80;
 /// How much of the prompt the writer is given.
@@ -60,11 +63,15 @@ pub async fn pick(session: &Session, text: &str) -> Option<Picked> {
 /// none is told to that session again.
 pub async fn told(session_id: &str, picked: &Picked) {
     let ids = picked.ids.as_str();
-    let counted = db::query!(
-        "UPDATE brain_matches SET matched_at = now()
-         WHERE session_id = {session_id} AND memory_id = ANY(string_to_array({ids}, ','))"
-    )
-    .update()
+    let counted = db::transaction(async |_| {
+        db::query!(
+            "UPDATE brain_matches SET matched_at = now()
+             WHERE session_id = {session_id} AND memory_id = ANY(string_to_array({ids}, ','))"
+        )
+        .update()
+        .await?;
+        brief::used(session_id).await
+    })
     .await;
     if let Err(error) = counted {
         tracing::warn!(session = session_id, %error, "couldn't count the memories told with a prompt");
@@ -73,28 +80,84 @@ pub async fn told(session_id: &str, picked: &Picked) {
 
 async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>> {
     let session_id = session.id.as_str();
-    let marks = prompts::marks(session_id).await?;
-    // Without its marks nothing says which part was pasted, and none of it is sent.
-    if !marks.contains_key(&prompts::hash(text)) {
-        return Ok(None);
-    }
-    let (typed, _) = prompts::split(text, &marks);
-    // "yes" and "go ahead" ask for nothing a memory could bear on.
-    if typed.split_whitespace().count() < WORDS {
-        return Ok(None);
-    }
     let told = db::query!(
         "SELECT memory_id AS id FROM brain_matches WHERE session_id = {session_id} AND matched_at IS NOT NULL"
     )
     .select_as::<Id>()
     .await?;
     let rows = live().await?;
-    let notes: Vec<_> = applying(&rows, Some(&session.project_id))
+    // Kept since the session began: its brief had none of them, so they go with its next prompt,
+    // whatever that asks. Not what its own words made: its agent heard that said. (A session
+    // that waited for the person before it started may hear one twice.)
+    let (new, notes): (Vec<_>, Vec<_>) = applying(&rows, Some(&session.project_id))
         .filter(|row| !told.iter().any(|told| told.id == row.id))
-        .take(NOTES)
+        .partition(|row| {
+            row.created_at > session.created_at
+                && row.source_session_id.as_deref() != Some(session_id)
+        });
+    let new: Vec<_> = new.into_iter().take(NEW).collect();
+    let notes: Vec<_> = notes.into_iter().take(NOTES).collect();
+    let picks = bearing(session_id, text, &notes).await?;
+    let ids = ids(&new);
+    db::query!(
+        "INSERT INTO brain_matches (session_id, memory_id)
+         SELECT {session_id}, unnest(string_to_array({ids}, ',')) ON CONFLICT DO NOTHING"
+    )
+    .statement()
+    .await?;
+    let lines = |rows: &[&memories::Row]| -> String {
+        let lines: Vec<String> = rows.iter().map(|row| brief::line(row)).collect();
+        lines.join("\n")
+    };
+    let parts = [
+        (
+            &new,
+            "these notes were kept for them after this session began",
+        ),
+        (
+            &picks,
+            "these notes, kept for them, bear on what they ask now",
+        ),
+    ];
+    let text: Vec<String> = (parts.iter())
+        .filter(|(rows, _)| !rows.is_empty())
+        .map(|(rows, said)| format!("{said}:\n{}", lines(rows)))
         .collect();
-    if notes.is_empty() {
+    if text.is_empty() {
         return Ok(None);
+    }
+    let told: Vec<_> = new.iter().chain(&picks).copied().collect();
+    Ok(Some(Picked {
+        text: text.join("\n"),
+        ids: self::ids(&told),
+    }))
+}
+
+/// The ids of `rows`, joined by commas.
+fn ids(rows: &[&memories::Row]) -> String {
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    ids.join(",")
+}
+
+/// Those of `notes` that bear on the prompt `text`, as the writer picks them, at most [`MOST`].
+/// Each note it weighed is kept as offered to `session_id`, and one it never needs fades.
+async fn bearing<'a>(
+    session_id: &str,
+    text: &str,
+    notes: &[&'a memories::Row],
+) -> laravel::Result<Vec<&'a memories::Row>> {
+    if notes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = prompts::marks(session_id).await?;
+    // Without its marks nothing says which part was pasted, and none of it is sent.
+    if !marks.contains_key(&prompts::hash(text)) {
+        return Ok(Vec::new());
+    }
+    let (typed, _) = prompts::split(text, &marks);
+    // "yes" and "go ahead" ask for nothing a memory could bear on.
+    if typed.split_whitespace().count() < WORDS {
+        return Ok(Vec::new());
     }
     let listed: Vec<String> = (notes.iter().enumerate())
         .map(|(n, row)| format!("{}. {}", n + 1, row.body))
@@ -102,12 +165,12 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>
     let prompt: String = Redactor::new().text(&typed).chars().take(READ).collect();
     let said = format!("NOTES:\n{}\n\nPROMPT:\n{prompt}", listed.join("\n"));
     let Some(answer) = writer::picked(ASK, said, WAIT).await? else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     // An answer that is no list of numbers says nothing about the notes: they weren't weighed.
     let Some(numbers) = numbers(&answer, notes.len()) else {
         writer::failed("Its answer for a prompt wasn't a list of note numbers.").await?;
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let picks: Vec<_> = numbers.iter().take(MOST).map(|at| notes[*at]).collect();
     // Only a note the writer named for nothing can fade: a picked one counts as used once told.
@@ -115,11 +178,7 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>
         .filter(|(at, _)| !numbers.contains(at))
         .map(|(_, row)| *row)
         .collect();
-    let ids = |rows: &[&memories::Row]| -> String {
-        let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
-        ids.join(",")
-    };
-    let offered = ids(&notes);
+    let offered = ids(notes);
     db::query!(
         "INSERT INTO brain_matches (session_id, memory_id)
          SELECT {session_id}, unnest(string_to_array({offered}, ',')) ON CONFLICT DO NOTHING"
@@ -127,17 +186,7 @@ async fn picked(session: &Session, text: &str) -> laravel::Result<Option<Picked>
     .statement()
     .await?;
     fade(&ids(&unpicked)).await?;
-    if picks.is_empty() {
-        return Ok(None);
-    }
-    let lines: Vec<String> = picks.iter().map(|row| brief::line(row)).collect();
-    Ok(Some(Picked {
-        text: format!(
-            "these notes, kept for them, bear on what they ask now:\n{}",
-            lines.join("\n")
-        ),
-        ids: ids(&picks),
-    }))
+    Ok(picks)
 }
 
 /// The notes the writer's `answer` names, from 0: the numbers of its list that are one of

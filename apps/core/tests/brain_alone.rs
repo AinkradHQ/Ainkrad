@@ -14,34 +14,14 @@ use serde_json::Value;
 mod sessions;
 #[path = "support/suggestions.rs"]
 mod suggestions;
-use sessions::{chunk, said, start, turn_end, typed};
+use sessions::{said, start, turn_end, typed};
 use suggestions::{
-    WRITER, acting, answer, lesson, list, prompted, put_to_the_person, ready, suggestions, until,
-    writes,
+    WRITER, acting, answer, lesson, list, prompted, put_to_the_person, ready, remember,
+    suggestions, until, waiting, writes,
 };
 
 const LINT: &str = "Run the linter before every commit.";
 const PRS: &str = "Target the development branch with every pull request.";
-
-async fn remember(app: &Application, token: &str, body: Value) -> String {
-    let saved = (app.post("/api/brain/memories").token(token).json(body)).await;
-    saved.assert_created();
-    saved.json()["memory"]["id"].as_str().unwrap().to_owned()
-}
-
-/// A session of `project` whose first turn is over, so it takes a prompt; the agent said `reply`.
-async fn waiting(
-    app: &Application,
-    machine: &mut sessions::Socket,
-    token: &str,
-    project: &str,
-    reply: &str,
-) -> String {
-    let id = start(app, machine, token, json!({ "project_id": project })).await;
-    let rows = [typed("Fix login"), chunk(reply), turn_end()];
-    said(machine, &id, 1, &rows).await;
-    id
-}
 
 /// 29 sessions before `id` were offered every memory, and no prompt of theirs needed any.
 async fn offered_before(id: &str) {

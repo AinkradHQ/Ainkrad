@@ -2,9 +2,13 @@
 //! project, then its project's memories, about one page of them.
 
 use ainkrad_protocol::api;
+use ainkrad_protocol::link::{SessionStart, StartRepo, instructions};
 use laravel::db;
+use serde_json::json;
 
 use super::memories::{Row, applying, live};
+use crate::event_log;
+use crate::models::ProjectRepo;
 
 /// About one page: the most words of memories a session is told.
 const PAGE: u64 = 600;
@@ -60,13 +64,49 @@ async fn page(project: Option<&str>) -> laravel::Result<(api::Brief, Vec<String>
         left_out,
         words,
         page: PAGE,
+        rules: String::new(),
     };
     Ok((brief, ids))
 }
 
-/// What a session in `project` is told before its first prompt.
+/// What a session in `project` is told before its first prompt, with Ainkrad's own rules.
 pub async fn brief(project: Option<&str>) -> laravel::Result<api::Brief> {
-    Ok(page(project).await?.0)
+    let (mut brief, _) = page(project).await?;
+    brief.rules = rules(project).await?;
+    Ok(brief)
+}
+
+/// Ainkrad's own rules as the machine of a new session in `project` words them for its repos;
+/// for every project, as for a project of one repo. The machine builds its text with the same
+/// [`instructions`], so the page shows what an agent hears (2027-01-01 walk: it showed only the
+/// notes).
+async fn rules(project: Option<&str>) -> laravel::Result<String> {
+    let repos: Vec<StartRepo> = match project {
+        Some(project) => ProjectRepo::query()
+            .filter(ProjectRepo::project_id.eq(project))
+            .order_by(ProjectRepo::position)
+            .get()
+            .await?
+            .into_iter()
+            .map(|repo| StartRepo {
+                name: repo.name,
+                url: repo.repo_url,
+                base: repo.default_branch,
+                start: None,
+            })
+            .collect(),
+        None => vec![StartRepo {
+            name: "repo".into(),
+            url: String::new(),
+            base: None,
+            start: None,
+        }],
+    };
+    // Only the repos and the base shape the words; the rest of a start is left at its defaults.
+    let start: SessionStart = serde_json::from_value(
+        json!({ "session_id": "", "agent": "", "base": "HEAD", "prompt": "", "repos": repos }),
+    )?;
+    Ok(instructions(&start))
 }
 
 /// What a session that starts in `project` is told, and the memories in it for [`given`]. A
@@ -81,16 +121,35 @@ pub async fn told(project: &str) -> (Option<String>, Vec<String>) {
     }
 }
 
-/// Counts the memories `ids` as told to one more session. A failure is logged: the session has
-/// started either way.
-pub async fn given(ids: &[String]) {
+/// Counts the memories `ids` as told to `session`, one more session for each, and says so to
+/// the apps. A failure is logged: the session has started either way.
+pub async fn given(session: &str, ids: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
     let ids = ids.join(",");
-    let counted = db::query!(
-        "UPDATE memories SET given = given + 1, last_given_at = now() WHERE id = ANY(string_to_array({ids}, ','))"
-    )
-    .update()
+    let counted = db::transaction(async |_| {
+        db::query!(
+            "UPDATE memories SET given = given + 1, last_given_at = now() WHERE id = ANY(string_to_array({ids}, ','))"
+        )
+        .update()
+        .await?;
+        used(session).await
+    })
     .await;
     if let Err(error) = counted {
         tracing::warn!(%error, "couldn't count the memories a session was told");
     }
+}
+
+/// Tells the apps that `session` was told memories: their use counts changed. Without it a
+/// memory read "Not given yet" until the list was loaded again (2027-01-01 walk).
+pub(super) async fn used(session: &str) -> laravel::Result<()> {
+    event_log::append(
+        "memory.used",
+        session,
+        serde_json::json!({ "session_id": session }),
+    )
+    .await?;
+    Ok(())
 }

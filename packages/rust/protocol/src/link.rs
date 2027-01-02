@@ -15,9 +15,11 @@ use serde_json::Value;
 use crate::api::{AgentInfo, RepoBranches, SessionState, SessionUpdateRow};
 use crate::ids::{DeviceId, SessionId, TerminalId};
 
+mod instructions;
 mod start;
 pub mod term;
 
+pub use instructions::instructions;
 pub use start::*;
 
 /// How long Core waits for a machine's reply to a request; the machine answers within it.

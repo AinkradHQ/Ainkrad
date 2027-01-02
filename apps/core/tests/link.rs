@@ -143,7 +143,8 @@ async fn a_machine_links_goes_online_and_is_cut_off_when_revoked(app: Applicatio
     let mut machine_now = json!(null);
     for _ in 0..100 {
         machine_now = app.get("/api/runners").token(&app_token).await.json()[0].clone();
-        if machine_now["low_memory"] == true {
+        // Its figure, not the flag: this computer may be short of memory itself when it joins.
+        if machine_now["free_memory_mb"] == 512 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

@@ -272,6 +272,10 @@ pub struct Brief {
     pub words: u64,
     /// The most words of memories a page holds.
     pub page: u64,
+    /// Ainkrad's own rules, word for word as a new session's machine tells its agent: how to
+    /// branch and commit, to share its plan, to say when it stops short.
+    #[serde(default)]
+    pub rules: String,
 }
 
 /// Why the Brain thinks something the person typed lasts.

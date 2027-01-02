@@ -28,7 +28,7 @@ pub(super) struct Row {
     pub why: Option<String>,
     pub project_id: Option<String>,
     via: String,
-    source_session_id: Option<String>,
+    pub source_session_id: Option<String>,
     source_title: Option<String>,
     source_seq: Option<i64>,
     given: i64,
@@ -42,7 +42,7 @@ pub(super) struct Row {
     /// The memory for every project it is told in place of, while that one is kept.
     instead_of: Option<String>,
     instead_of_body: Option<String>,
-    created_at: Timestamp,
+    pub created_at: Timestamp,
     updated_at: Timestamp,
 }
 

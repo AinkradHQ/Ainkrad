@@ -207,3 +207,24 @@ pub async fn prompted(
     said(machine, session, seq, &[typed(text), turn_end()]).await;
     told
 }
+
+/// Saves a memory as the person does, and returns its id.
+pub async fn remember(app: &Application, token: &str, body: Value) -> String {
+    let saved = (app.post("/api/brain/memories").token(token).json(body)).await;
+    saved.assert_created();
+    saved.json()["memory"]["id"].as_str().unwrap().to_owned()
+}
+
+/// A session of `project` whose first turn is over, so it takes a prompt; the agent said `reply`.
+pub async fn waiting(
+    app: &Application,
+    machine: &mut Socket,
+    token: &str,
+    project: &str,
+    reply: &str,
+) -> String {
+    let id = start(app, machine, token, json!({ "project_id": project })).await;
+    let rows = [typed("Fix login"), chunk(reply), turn_end()];
+    said(machine, &id, 1, &rows).await;
+    id
+}

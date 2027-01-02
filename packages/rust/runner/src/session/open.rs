@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use ainkrad_protocol::api::{SessionState, Update};
-use ainkrad_protocol::link::{Resume, SessionStart};
+use ainkrad_protocol::link::{Resume, SessionStart, instructions};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::turn::{Takes, instructions, mode_ids};
+use super::turn::{Takes, mode_ids};
 use super::{Command, Session, Shared, Stop};
 use crate::acp::Agent;
 use crate::outbox::Meta;
