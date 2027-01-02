@@ -40,6 +40,8 @@ final class ProjectsModel {
     @ObservationIgnored var showToast: (ToastItem) -> Void = { _ in }
     /// Opens an AI Session in its own window.
     @ObservationIgnored var openSession: (String) -> Void = { _ in }
+    /// Opens a session with its changes beside it.
+    @ObservationIgnored var reviewSession: (String) -> Void = { _ in }
     /// The shell's last New Project request this screen answered.
     @ObservationIgnored private var answeredNewProject = 0
 

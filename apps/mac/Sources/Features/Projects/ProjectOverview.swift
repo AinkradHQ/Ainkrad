@@ -103,10 +103,13 @@ private struct NowIsland: View {
                 }
             }
             group("Ready to review", ready, caution: false) { session in
-                Button("Review") { model.openSession(session.id) }.buttonStyle(
+                CoreIconButton(symbol: "archivebox", label: "Archive: reviewed, take it off this list") {
+                    Task { await model.archive(session.id) }
+                }
+                Button("Review") { model.reviewSession(session.id) }.buttonStyle(
                     CoreButtonStyle(.secondary, size: .small)
                 )
-                .help("Open it to review what it changed")
+                .help("Open it with what it changed beside it")
             }
         }
     }

@@ -75,6 +75,18 @@ struct SessionStart: View {
                             ModePicker()
                             ModelPicker()
                         }
+                        // Core takes a few seconds to pick a machine and start. The page looked unsent meanwhile, its
+                        // box and Send live, while the list already showed the session (2027-01-01 walk).
+                        .disabled(model.sending)
+                        if model.sending {
+                            HStack(spacing: Space.s2) {
+                                ProgressView().controlSize(.mini)
+                                Text("Sent. Starting your AI Session…")
+                            }
+                            .coreFont(size: MacTextSize.detail)
+                            .foregroundStyle(GlassInk.tertiary)
+                            .accessibilityElement(children: .combine)
+                        }
                     }
                     if !first { PickUp() }
                 }
@@ -255,12 +267,12 @@ private struct ModelPicker: View {
     }
 }
 
-/// The three sessions changed last that aren't done: one click opens it again.
+/// The three sessions changed last that aren't done or put away: one click opens it again.
 private struct PickUp: View {
     @Environment(SessionsModel.self) private var model
 
     var body: some View {
-        let recent = model.stores.sessions.records.filter { !$0.state.isOver }.prefix(3)
+        let recent = model.stores.sessions.records.filter { !$0.state.isOver && $0.archived != true }.prefix(3)
         if !recent.isEmpty {
             VStack(alignment: .leading, spacing: Space.s1) {
                 Text("Pick up where you left off").coreFont(size: MacTextSize.detail, weight: .semibold)
